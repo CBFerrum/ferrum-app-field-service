@@ -215,6 +215,15 @@ impl Shop {
         }
     }
 
+    /// A portal person with `email` holding `roles`, as one who signed in by a mailed code (a customer's session).
+    pub async fn portal(&self, email: &str, roles: &[&str]) -> Ctx {
+        let roles: Vec<String> = roles.iter().map(|r| r.to_string()).collect();
+        let id = self.k.create_user(&self.admin, email, email, None, &roles, false).await.expect("user");
+        self.k.set_user_kind(&self.admin, id, "portal").await.expect("a portal person");
+        let version = self.k.token_version(self.ws.tenant, id).await.expect("token version");
+        self.k.load_ctx(self.ws.tenant, id, Some(version), self.slug.clone()).await.expect("ctx")
+    }
+
     /// A new work order for Acme, made by the dispatcher, with `extra` fields.
     pub async fn job(&self, extra: Value) -> Uuid {
         let mut v = json!({"company": self.company.to_string(), "customer": self.acme.to_string(), "priority": "Medium", "description": "No heat"});
