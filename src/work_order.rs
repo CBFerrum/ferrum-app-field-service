@@ -483,15 +483,15 @@ impl DocHook for WorkOrderHook {
     /// Reverses a completion: the parts go back to stock (the Material Issue is cancelled).
     async fn on_cancel(&self, hc: &mut HookCtx<'_>, doc: &Doc) -> Result<()> {
         let wo = id(doc, "id").ok_or_else(|| Error::internal("work order without id"))?;
-        // ponytail: ERP offers no operation that gives a stock issue back, so its entries are cancelled directly until it
-        // does (field-service-STATE.md, "need for ERP"); the entries are the ones ERP made for each part.
+        // The entries ERP made for each part go back through its `cancel_issue`, once each (a repeat answers the same).
         let mut entries: Vec<Uuid> = rows(doc, "parts").iter().filter_map(|r| id(r, "stock_entry")).collect();
         entries.extend(id(doc, "stock_entry"));
         entries.sort();
         entries.dedup();
-        for se in entries {
-            if int(&get(hc.kernel, hc.ctx, hc.tx, "StockEntry", se).await?, "docstatus") == 1 {
-                hc.kernel.cancel_tx(&elevated(hc.ctx), hc.tx, "StockEntry", se, None).await?;
+        if !entries.is_empty() {
+            let co = company(hc.kernel, hc.ctx, hc.tx, id(doc, "company").ok_or_else(|| Error::field("company", "is required"))?).await?;
+            for se in entries {
+                crate::erp::cancel_issue(hc.kernel, hc.ctx, hc.tx, co.id, wo, se).await?;
             }
         }
         let mut v = Doc::new();
@@ -602,14 +602,11 @@ async fn check_stock(hc: &mut HookCtx<'_>, co: &Company, doc: &Doc) -> Result<Ve
     if co.allow_negative_stock {
         return Ok(errors);
     }
+    // ERP says what is on hand (a query reads as its caller, and a technician reads no stock: asked as the engine, nothing of cost).
+    let wanted: Vec<(Uuid, Uuid)> = need.keys().copied().collect();
+    let on_hand = crate::erp::available(hc.kernel, &elevated(hc.ctx), hc.tx, co.id, &wanted).await?;
     for ((item, wh), (qty, idxs)) in need {
-        let available: Option<Decimal> = sqlx::query_scalar("select qty from stock_balance where tenant_id = $1 and item_id = $2 and warehouse_id = $3")
-            .bind(hc.ctx.tenant)
-            .bind(item)
-            .bind(wh)
-            .fetch_optional(&mut **hc.tx)
-            .await?;
-        let available = available.unwrap_or_default();
+        let available = on_hand.get(&(item, wh)).copied().unwrap_or_default();
         if available < qty {
             let w = get(hc.kernel, hc.ctx, hc.tx, "Warehouse", wh).await?;
             let msg =

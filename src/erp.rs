@@ -15,6 +15,8 @@ use uuid::Uuid;
 /// ranges beside them are in `packages/field_service/package.yaml` (`uses`).
 pub(crate) const ISSUE_STOCK: &str = "inventory.company.issue_stock";
 pub(crate) const DRAFT_INVOICE: &str = "selling.company.draft_invoice";
+pub(crate) const CANCEL_ISSUE: &str = "inventory.company.cancel_issue";
+pub(crate) const STOCK_AVAILABLE: &str = "inventory.company.stock_available";
 pub(crate) const PRICE_DOCUMENT: &str = "selling.company.price_document";
 
 /// A decimal as the kernel gives one: text, or a number; none (zero) for anything else.
@@ -85,7 +87,6 @@ pub(crate) async fn issue_stock(
         row["serial"] = json!(s);
     }
     let params = json!({
-        "company": company.to_string(),
         "warehouse": warehouse.to_string(),
         "posting_date": ctx.today().to_string(),
         "reference": {"entity": "ServiceWorkOrder", "id": work_order.to_string(), "label": label},
@@ -96,6 +97,24 @@ pub(crate) async fn issue_stock(
     let done = call(k, ctx, tx, ISSUE_STOCK, company, params, Some(key), "taking parts out of stock").await?;
     let entry = done.get("id").and_then(Value::as_str).and_then(|v| v.parse().ok()).ok_or_else(|| Error::internal("ERP's stock issue answered no id"))?;
     Ok(Issued { entry, value: done.pointer("/value/amount").map(decimal).unwrap_or_default() })
+}
+
+/// Gives an issue ERP made for this app back to stock, once: asked again of a cancelled one ERP answers the same.
+pub(crate) async fn cancel_issue(k: &Kernel, ctx: &Ctx, tx: &mut Tx, company: Uuid, work_order: Uuid, entry: Uuid) -> Result<()> {
+    let key = format!("cancel:{work_order}:{entry}");
+    call(k, ctx, tx, CANCEL_ISSUE, company, json!({"entry": entry.to_string()}), Some(key), "giving parts back to stock").await.map(|_| ())
+}
+
+/// How much of each (item, warehouse) is on hand, in the item's unit: nothing of cost. A pair ERP does not list has none.
+pub(crate) async fn available(k: &Kernel, ctx: &Ctx, tx: &mut Tx, company: Uuid, wanted: &[(Uuid, Uuid)]) -> Result<std::collections::HashMap<(Uuid, Uuid), Decimal>> {
+    let lines: Vec<Value> = wanted.iter().map(|(i, w)| json!({"item": i.to_string(), "warehouse": w.to_string()})).collect();
+    let done = call(k, ctx, tx, STOCK_AVAILABLE, company, json!({"lines": lines}), None, "checking stock").await?;
+    let id = |l: &Value, key: &str| l.get(key).and_then(Value::as_str).and_then(|v| v.parse::<Uuid>().ok());
+    Ok(done
+        .get("lines")
+        .and_then(Value::as_array)
+        .map(|ls| ls.iter().filter_map(|l| Some(((id(l, "item")?, id(l, "warehouse")?), l.get("qty").map(decimal).unwrap_or_default()))).collect())
+        .unwrap_or_default())
 }
 
 /// What ERP's selling engine says each item line would be priced at for `customer`, in the order given: the line's
@@ -129,7 +148,6 @@ pub(crate) async fn draft_invoice(
     lines: Vec<Value>,
 ) -> Result<Uuid> {
     let params = json!({
-        "company": company.to_string(),
         "customer": customer,
         "currency": currency.to_string(),
         "reference": {"entity": "ServiceWorkOrder", "id": work_order.to_string(), "label": label},
