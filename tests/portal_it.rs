@@ -12,7 +12,13 @@ use uuid::Uuid;
 async fn job_for(shop: &Shop, email: &str, hour: u32) -> (Uuid, Uuid) {
     let wo = shop.job(json!({"contact_email": email, "contact_name": "Contact"})).await;
     let visit = shop
-        .act(&shop.dispatcher, "ServiceWorkOrder", wo, "schedule", json!({"technician": shop.alice.to_string(), "start": iso(at(1, hour, 0)), "duration_minutes": 60}))
+        .act(
+            &shop.dispatcher,
+            "ServiceWorkOrder",
+            wo,
+            "schedule",
+            json!({"technician": shop.alice.to_string(), "start": iso(at(1, hour, 0)), "duration_minutes": 60}),
+        )
         .await;
     (wo, uid(&visit["id"]))
 }
@@ -34,7 +40,10 @@ fn customer_sees_own_requests_work_orders_visits() {
         let ann = shop.portal("ann@acme.test", &["Service Customer"]).await;
         let (wo, visit) = job_for(&shop, "ann@acme.test", 9).await;
         let (other_wo, other_visit) = job_for(&shop, "bea@beta.test", 11).await;
-        let mine = shop.try_insert(&ann, "ServiceRequest", json!({"subject": "No heat", "contact_email": "ann@acme.test", "contact_name": "Ann"})).await.expect("her own request");
+        let mine = shop
+            .try_insert(&ann, "ServiceRequest", json!({"subject": "No heat", "contact_email": "ann@acme.test", "contact_name": "Ann"}))
+            .await
+            .expect("her own request");
         let theirs = shop.insert(&shop.dispatcher, "ServiceRequest", json!({"subject": "Leak", "contact_email": "bea@beta.test", "contact_name": "Bea"})).await;
 
         assert_eq!(ids(&shop.list(&ann, "ServiceWorkOrder", json!({})).await), vec![wo]);
@@ -70,10 +79,23 @@ fn cannot_create_for_another_address() {
     run(async {
         let shop = Shop::open("po3").await;
         let ann = shop.portal("ann@acme.test", &["Service Customer"]).await;
-        refused(shop.try_insert(&ann, "ServiceRequest", json!({"subject": "For Bea", "contact_email": "bea@beta.test", "contact_name": "Ann"})).await, "forbidden", "");
+        refused(
+            shop.try_insert(&ann, "ServiceRequest", json!({"subject": "For Bea", "contact_email": "bea@beta.test", "contact_name": "Ann"})).await,
+            "forbidden",
+            "",
+        );
         assert!(shop.list(&shop.admin, "ServiceRequest", json!({"subject": "For Bea"})).await.is_empty());
         // She makes no work order, appointment or contract of her own.
-        refused(shop.try_insert(&ann, "ServiceWorkOrder", json!({"company": shop.company.to_string(), "customer": shop.acme.to_string(), "contact_email": "ann@acme.test"})).await, "forbidden", "");
+        refused(
+            shop.try_insert(
+                &ann,
+                "ServiceWorkOrder",
+                json!({"company": shop.company.to_string(), "customer": shop.acme.to_string(), "contact_email": "ann@acme.test"}),
+            )
+            .await,
+            "forbidden",
+            "",
+        );
     });
 }
 

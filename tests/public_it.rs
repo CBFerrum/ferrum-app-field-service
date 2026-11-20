@@ -58,7 +58,9 @@ fn a_tracking_link_answers_the_same_with_and_without_a_session() {
         let shop = Shop::open("pu2").await;
         shop.update(&shop.admin, "FieldServiceSettings", shop.settings, json!({"public_requests": true})).await;
         let ann = shop.portal("ann@acme.test", &["Service Customer"]).await;
-        let filed = call(&shop, None, "POST", "/requests", json!({"subject": "Leak", "contact_name": "Zed", "contact_email": "zed@elsewhere.test"})).await.expect("filed");
+        let filed = call(&shop, None, "POST", "/requests", json!({"subject": "Leak", "contact_name": "Zed", "contact_email": "zed@elsewhere.test"}))
+            .await
+            .expect("filed");
         let path = json_of(&filed)["tracking_path"].as_str().expect("a path").to_string();
         let token = path.rsplit('/').next().expect("a token").to_string();
         let plain = call(&shop, None, "GET", &format!("/track/{token}"), Value::Null).await.expect("the link");

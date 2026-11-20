@@ -106,7 +106,13 @@ pub(crate) async fn cancel_issue(k: &Kernel, ctx: &Ctx, tx: &mut Tx, company: Uu
 }
 
 /// How much of each (item, warehouse) is on hand, in the item's unit: nothing of cost. A pair ERP does not list has none.
-pub(crate) async fn available(k: &Kernel, ctx: &Ctx, tx: &mut Tx, company: Uuid, wanted: &[(Uuid, Uuid)]) -> Result<std::collections::HashMap<(Uuid, Uuid), Decimal>> {
+pub(crate) async fn available(
+    k: &Kernel,
+    ctx: &Ctx,
+    tx: &mut Tx,
+    company: Uuid,
+    wanted: &[(Uuid, Uuid)],
+) -> Result<std::collections::HashMap<(Uuid, Uuid), Decimal>> {
     let lines: Vec<Value> = wanted.iter().map(|(i, w)| json!({"item": i.to_string(), "warehouse": w.to_string()})).collect();
     let done = call(k, ctx, tx, STOCK_AVAILABLE, company, json!({"lines": lines}), None, "checking stock").await?;
     let id = |l: &Value, key: &str| l.get(key).and_then(Value::as_str).and_then(|v| v.parse::<Uuid>().ok());

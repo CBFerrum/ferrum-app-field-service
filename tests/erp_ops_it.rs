@@ -14,7 +14,9 @@ async fn stocked(shop: &Shop, qty: &str) -> (Uuid, Uuid) {
     let admin = &shop.admin;
     let first = |rows: Vec<ferrum_kernel::Doc>| uid(&rows[0]);
     let all = first(shop.list(admin, "Warehouse", json!({"warehouse_name": "All Warehouses", "company": shop.company.to_string()})).await);
-    let van = uid(&shop.insert(admin, "Warehouse", json!({"warehouse_name": "Van A", "company": shop.company.to_string(), "parent_warehouse": all.to_string()})).await);
+    let van = uid(&shop
+        .insert(admin, "Warehouse", json!({"warehouse_name": "Van A", "company": shop.company.to_string(), "parent_warehouse": all.to_string()}))
+        .await);
     let products = first(shop.list(admin, "ItemGroup", json!({"group_name": "Products"})).await);
     let nos = first(shop.list(admin, "Uom", json!({"uom_name": "Nos"})).await);
     let filter = uid(&shop
