@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.7.0
+
+Needs a platform with portal roles that every customer holds (Ferrum main after #336, `portal_default`). Package `field_service` 0.2.1. Three new SQL files (`002_time_off.sql`, `003_resources.sql`; each table is new with this release) and new entities: `TechnicianTimeOff`, `ServiceResource`, `ServiceTask` and their child tables; nothing existing is changed or removed, and an older workspace opens as it was.
+
+**Service levels in working hours, with holds and an early warning.** A workspace, or a contract, may name a working calendar, and the response and resolution times count only its open hours. A dispatcher puts a job on hold (waiting for the customer, for parts, other) and resumes it, and the clock stops in between; arriving on site ends a hold. The job's creator is told when it turns At Risk by an automation the workspace can reword or switch off. A job on hold shows the neutral status Paused.
+
+**A technician's time off and blocked time.** Leave, sickness, training, vehicle service or other: a visit is never booked into it and a block is never put over a booked visit, whichever comes second, under one lock with the visit booking. The ranking calls the technician unavailable and says why; the dispatch board's data carries the blocks, drawn on the lane with their reason as text.
+
+**Follow-up work orders.** The crew, or a dispatcher, raises a follow-up from a job that is on site, completed or invoiced (`create_follow_up`, once per key): it carries the customer, contact, equipment, site and required skills, names the job it follows and waits as New for a dispatcher.
+
+**Vehicles and tools booked with a visit.** A workspace keeps its resources; a visit names the ones it needs and a resource is never on two active visits at the same minute: the database refuses it, as it does for technicians. The planning panel chooses them and the visit's block names them.
+
+**A price book of flat-rate tasks, and a call-out charge** (money). A job lists the tasks done, each at the price the book had when it was added (never re-priced), and each becomes one invoice line; a call-out charge from the settings is invoiced once per visit that reached the site. A task added on the phone without a connection is added once (its ref), shown at the price book as last fetched with the time it was fetched, and the server's price replaces it when it is sent. Minimum charges and after-hours rates need ERP to price a set of lines and are not approximated here.
+
+**The customer's portal role** `Service Customer` (held by every customer without being given): a customer's people see and file their own service requests, and see the work orders and visits for their address, and none of the costs, internal notes, crew, checklist, parts or service-level figures. The public request form and the tracking link answer a signed-in customer exactly as anyone: the form and the link are the right, not the session.
+
+**Erasure reaches more.** A customer's site address and location (on requests, work orders and the installed base), a request's source address and a technician's home location are declared for a personal-data request.
+
 ## 0.6.4
 
 Needs the same platform as 0.6.3. Package `field_service` 0.2.0. No database or interface change.
