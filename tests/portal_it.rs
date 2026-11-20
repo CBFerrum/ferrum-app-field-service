@@ -106,3 +106,24 @@ fn every_portal_person_holds_it_without_being_given_it() {
         assert_eq!(ids(&shop.list(&ann, "ServiceWorkOrder", json!({})).await), vec![wo]);
     });
 }
+
+#[test]
+fn a_customers_contact_and_site_location_are_erased_on_request() {
+    run(async {
+        let shop = Shop::open("po6").await;
+        let wo = shop
+            .job(json!({"contact_email": "ann@acme.test", "contact_name": "Ann", "contact_phone": "+44 20 7946 0000", "site_address": "1 High Street", "latitude": "51.5", "longitude": "-0.12"}))
+            .await;
+        let req = shop
+            .insert(&shop.dispatcher, "ServiceRequest", json!({"subject": "No heat", "contact_email": "ann@acme.test", "contact_name": "Ann", "site_address": "1 High Street", "latitude": "51.5", "longitude": "-0.12"}))
+            .await;
+        shop.k.erase_personal_data(&shop.admin, "ann@acme.test", "she asked").await.expect("erasure");
+        let job = shop.get("ServiceWorkOrder", wo).await;
+        let request = shop.get("ServiceRequest", uid(&req)).await;
+        for (what, doc) in [("work order", &job), ("request", &request)] {
+            for field in ["contact_name", "contact_email", "contact_phone", "site_address", "latitude", "longitude"] {
+                assert!(doc.get(field).is_none_or(|v| v.is_null() || v.as_str() == Some("")), "{what}: {field} is erased: {doc:?}");
+            }
+        }
+    });
+}
