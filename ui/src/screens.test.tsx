@@ -6,13 +6,16 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
 import type { Board, Job, Visit } from "./board";
+import { scheduleBody } from "./api";
 import { StopCard } from "./Day";
 import { Drawer, type DrawerOps } from "./Drawer";
 import type { Details } from "./journey";
 import { JobSheet, type View } from "./JobSheet";
 import { QueueCard } from "./Queue";
 import { Week } from "./Week";
-import { Checklist, type Ctx, Expenses, Parts, Time } from "./Sections";
+import { Checklist, type Ctx, Expenses, Parts, Tasks, Time } from "./Sections";
+import { Cockpit, holdBody, holdJob, onceKey, followUpMade } from "./Cockpit";
+import type { EntityMeta } from "@ferrum/records";
 
 const at = (iso: string) => Date.parse(iso);
 const now = at("2026-11-02T10:00:00Z");
@@ -146,6 +149,15 @@ describe("the sections a technician fills in", () => {
     expect(html).toContain("Forgot the timer?");
   });
 
+  it("tasks_show_their_price_and_amount", () => {
+    const html = page(<Tasks ctx={ctx({ tasks: [{ id: "t1", task: "s1", task_name: "Power flush", qty: "2", price: "45.50" }] })} />);
+    expect(html).toContain("Power flush");
+    expect(html).toContain("45.50");
+    expect(html).toContain("91.00");
+    expect(html).toContain("Add a task");
+    expect(page(<Tasks ctx={ctx({ tasks: [] }, { editable: false })} />)).toContain("No tasks yet");
+  });
+
   it("totals the expenses", () => {
     const html = page(<Expenses ctx={ctx({ expenses: [{ id: "e1", expense_type: "Parking", amount: "12.50", billable: true }], expense_total: "12.50" })} />);
     expect(html).toContain("Parking");
@@ -226,6 +238,20 @@ describe("the drawer", () => {
   const ops: DrawerOps = { assign: async () => null, relocate: async () => null, dispatch: async () => null, cancel: async () => null };
   const draw = (workOrder: string, canPlan = true) => page(<Drawer board={board} workOrder={workOrder} canPlan={canPlan} now={now} startHint={now} ops={ops} moving={false} onMoving={() => {}} onClose={() => {}} />);
 
+  it("planning_sends_resources: the resources chosen go with the schedule, by id", () => {
+    const html = page(<Drawer board={{ ...board, resources: [{ id: "r1", name: "Van 3", kind: "Vehicle", active: true }] }} workOrder="w2" canPlan now={now} startHint={now} ops={ops} moving={false} onMoving={() => {}} onClose={() => {}} />);
+    expect(html).toContain("Resources");
+    expect(html).toContain("Van 3");
+    expect(draw("w2")).toContain("No resources kept");
+    expect(scheduleBody(["t1"], at("2026-11-02T11:00:00Z"), at("2026-11-02T12:00:00Z"), ["r1"])).toEqual({
+      technicians: ["t1"],
+      start: "2026-11-02T11:00:00.000Z",
+      end: "2026-11-02T12:00:00.000Z",
+      resources: ["r1"],
+    });
+    expect(scheduleBody(["t1"], at("2026-11-02T11:00:00Z"), at("2026-11-02T12:00:00Z"))).not.toHaveProperty("resources");
+  });
+
   it("offers to rank the technicians for a waiting job", () => {
     const html = draw("w2");
     expect(html).toContain("Bright Dental");
@@ -275,5 +301,40 @@ describe("the week", () => {
 
   it("marks today", () => {
     expect(html).toContain("data-today");
+  });
+});
+
+describe("the work order's page", () => {
+  const meta = { name: "ServiceWorkOrder", permissions: { read: "all", write: "all", create: "all", delete: "all", submit: "all", cancel: "all" }, fields: [], form: [] } as unknown as EntityMeta;
+  const office = (doc: Record<string, unknown>) => page(<Cockpit v={view({ ...wo, ...doc })} meta={meta} />);
+
+  it("a_job_is_put_on_hold_and_resumed", () => {
+    expect(office({ status: "Scheduled" })).toContain("Put on hold");
+    const held = office({ status: "Scheduled", on_hold: true, sla_status: "Paused", holds: [{ id: "h1", reason: "Waiting for Parts", note: "Valve on order", from_time: "2026-11-02T09:00:00.000Z", to_time: null }] });
+    expect(held).toContain("On hold since");
+    expect(held).toContain("Waiting for Parts");
+    expect(held).toContain("Valve on order");
+    expect(held).toContain("Resume");
+    expect(held).not.toContain("Put on hold");
+    expect(holdBody("Waiting for Parts", "  Valve on order ")).toEqual({ reason: "Waiting for Parts", note: "Valve on order" });
+    expect(holdBody("Other", " ")).toEqual({ reason: "Other" });
+  });
+
+  it("a_technician_sees_the_servers_refusal", async () => {
+    const said = "only dispatchers and service managers can put work orders on hold";
+    const v = view({ ...wo, status: "Scheduled" }, { run: async () => ({ ok: false, fields: [], message: said }) });
+    expect(await holdJob(v, "Other", "")).toBe(said);
+    expect(await holdJob(view({ ...wo, status: "Scheduled" }), "Other", "")).toBeNull();
+  });
+
+  it("a_follow_up_is_asked_for_once", () => {
+    let made = 0;
+    const key = onceKey(() => `k${++made}`);
+    expect([key(), key()]).toEqual(["k1", "k1"]);
+    expect(followUpMade("FSWO-2026-00042")).toBe("Follow-up FSWO-2026-00042 is created.");
+    const done = office({ status: "Completed", docstatus: 1 });
+    expect(done).toContain("Create a follow-up");
+    const follows = office({ status: "New", parent_work_order: "w0", _titles: { parent_work_order: "FSWO-2026-00007" } });
+    expect(follows).toContain("Follows FSWO-2026-00007");
   });
 });

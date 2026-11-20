@@ -47,6 +47,17 @@ pub async fn lines(k: &Kernel, ctx: &Ctx, tx: &mut Tx, wo: &Doc, settings: &Sett
         out.push(line);
     }
     let free_labour = b(wo, "labour_covered");
+    // Price-book tasks at the price each had when it was added; work, so free where labour is covered.
+    for r in rows(wo, "tasks").iter().filter(|r| d(r, "qty") > Decimal::ZERO) {
+        let task = id(r, "task").ok_or_else(|| Error::internal("a task row without its task"))?;
+        let item = get(k, ctx, tx, "ServiceTask", task).await?.get("item").cloned().unwrap_or(Value::Null);
+        let mut desc = s(r, "task_name").unwrap_or_default().to_string();
+        if free_labour {
+            desc.push_str(&format!(" — {cover}"));
+        }
+        out.push(json!({"item": item, "qty": money(d(r, "qty")), "description": desc, "price_list_rate": money(d(r, "price")),
+                        "discount_percent": if free_labour { "100" } else { "0" }}));
+    }
     for r in rows(wo, "labour").iter().filter(|r| b(r, "billable") && d(r, "hours") > Decimal::ZERO) {
         let item = settings.labour_item.ok_or_else(|| Error::invalid("set the labour item in Field Service Settings to invoice labour"))?;
         let (from, to) = (ts(r, "from_time"), ts(r, "to_time"));
@@ -76,8 +87,15 @@ pub async fn lines(k: &Kernel, ctx: &Ctx, tx: &mut Tx, wo: &Doc, settings: &Sett
         };
         out.push(json!({"item": item.to_string(), "qty": "1", "price_list_rate": money(d(r, "amount")), "discount_percent": "0", "description": desc}));
     }
+    // A call-out for each visit that reached the site, under the item's own name.
+    let visits = wo.get("visits").and_then(Value::as_i64).unwrap_or(0);
+    if settings.callout_charge > Decimal::ZERO && visits > 0 {
+        let item = settings.callout_item.ok_or_else(|| Error::invalid("set the call-out item in Field Service Settings to invoice call-outs"))?;
+        out.push(json!({"item": item.to_string(), "qty": visits.to_string(), "price_list_rate": money(settings.callout_charge),
+                        "discount_percent": if free_labour { "100" } else { "0" }}));
+    }
     if out.is_empty() {
-        return Err(Error::invalid("nothing to invoice: the work order has no parts, billable labour or billable expenses"));
+        return Err(Error::invalid("nothing to invoice: the work order has no parts, tasks, billable labour, billable expenses or call-outs"));
     }
     Ok(out)
 }

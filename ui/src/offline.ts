@@ -109,7 +109,7 @@ export function keptRules<T>(store = storage()): T | null {
 
 // ───────────────────────────── changes, as what they do ─────────────────────────────
 
-export const TABLES = ["parts", "labour", "expenses"] as const;
+export const TABLES = ["parts", "labour", "expenses", "tasks"] as const;
 export type Table = (typeof TABLES)[number];
 type Row = Record<string, unknown> & { id?: string };
 type Job = Record<string, unknown>;

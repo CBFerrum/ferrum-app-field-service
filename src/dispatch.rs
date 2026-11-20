@@ -136,6 +136,27 @@ async fn bookings(tx: &mut Tx, ctx: &Ctx, from: Ts, to: Ts, exclude_wo: Option<U
         .collect())
 }
 
+/// One block of a technician's time off.
+struct Off {
+    id: Uuid,
+    technician: Uuid,
+    reason: String,
+    start: Ts,
+    end: Ts,
+}
+
+/// Time off overlapping `[from, to)`, within `scope` when given.
+async fn time_off(tx: &mut Tx, ctx: &Ctx, from: Ts, to: Ts, scope: Option<&RowScope>) -> Result<Vec<Off>> {
+    let mut qb = QueryBuilder::new("select a.id, a.technician, a.reason, a.from_time, a.to_time from e_technician_time_off a where a.tenant_id = ");
+    qb.push_bind(ctx.tenant).push(" and a.from_time < ").push_bind(to).push(" and a.to_time > ").push_bind(from);
+    if let Some(sc) = scope {
+        sc.push_sql(&mut qb, "a");
+    }
+    qb.push(" order by a.technician, a.from_time, a.id");
+    let found: Vec<(Uuid, Uuid, String, Ts, Ts)> = qb.build_query_as().fetch_all(&mut **tx).await?;
+    Ok(found.into_iter().map(|(id, technician, reason, start, end)| Off { id, technician, reason, start, end }).collect())
+}
+
 async fn territory_names(tx: &mut Tx, ctx: &Ctx) -> Result<HashMap<Uuid, String>> {
     Ok(sqlx::query_as::<_, (Uuid, String)>("select id, territory_name from e_service_territory where tenant_id = $1")
         .bind(ctx.tenant)
@@ -194,6 +215,7 @@ async fn rank(ctx: &Ctx, tx: &mut Tx, wo: &Doc, start: Ts, end: Ts, settings: &S
     let territories = territory_names(tx, ctx).await?;
     let techs = technicians(tx, ctx, settings, None).await?;
     let around = bookings(tx, ctx, start - Duration::days(2), end + Duration::days(2), id(wo, "id"), None).await?;
+    let off = time_off(tx, ctx, start, end, None).await?;
     let (site, territory) = (point(wo, "latitude", "longitude"), id(wo, "territory"));
     let mut ranked: Vec<(logic::Assessment, i64, String, Value)> = Vec::new();
     for t in &techs {
@@ -219,6 +241,7 @@ async fn rank(ctx: &Ctx, tx: &mut Tx, wo: &Doc, start: Ts, end: Ts, settings: &S
         let facts = Facts {
             missing_skills: required.iter().filter(|r| !t.skills.contains(r)).map(|r| skill_names.get(r).cloned().unwrap_or_else(|| r.to_string())).collect(),
             busy_with,
+            off: off.iter().find(|o| o.technician == t.id).map(|o| format!("{} {}", o.reason, window(ctx, o.start, o.end))),
             same_territory: territory.map(|w| t.territory == Some(w)),
             territory_name: t.territory.and_then(|x| territories.get(&x).cloned()),
             within_hours: logic::within_hours(t.tz, &t.windows, start, end),
@@ -287,7 +310,29 @@ pub async fn board(k: &Kernel, ctx: &Ctx, query: &Map<String, Value>) -> Result<
     let appointments = k.entity(ctx, "ServiceAppointment")?;
     let scope = row_scope(ctx, &appointments, Action::Read)?;
     let booked = bookings(&mut tx, ctx, start, end, None, Some(&scope)).await?;
+    // Time off as the caller may read it (a technician their own); none for whoever reads none.
+    let off = match k.entity(ctx, "TechnicianTimeOff") {
+        Ok(ent) if ctx.perms.access("TechnicianTimeOff", Action::Read) != Access::None => {
+            let scope = row_scope(ctx, &ent, Action::Read)?;
+            time_off(&mut tx, ctx, start, end, Some(&scope)).await?
+        }
+        _ => Vec::new(),
+    };
     let clip = |a: Ts, z: Ts| (z.min(end) - a.max(start)).num_seconds().max(0);
+    // The resources each visit holds, and every active resource for the planner's picker.
+    let held: Vec<(Uuid, Uuid, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "select parent_id, resource, coalesce(resource_name, '') from {} where tenant_id = $1 and parent_id = any($2) and resource is not null order by parent_id, idx",
+        child_table(ctx, "ServiceAppointment", "resources")?
+    )))
+    .bind(ctx.tenant)
+    .bind(booked.iter().map(|b| b.appointment).collect::<Vec<_>>())
+    .fetch_all(&mut *tx)
+    .await?;
+    let kept: Vec<(Uuid, String, String, bool)> =
+        sqlx::query_as("select id, resource_name, kind, active from e_service_resource where tenant_id = $1 and active order by resource_name, id")
+            .bind(ctx.tenant)
+            .fetch_all(&mut *tx)
+            .await?;
     let mut people = Vec::new();
     for t in &techs {
         let mine: Vec<&Booking> = booked.iter().filter(|b| b.technician == t.id).collect();
@@ -312,6 +357,7 @@ pub async fn board(k: &Kernel, ctx: &Ctx, query: &Map<String, Value>) -> Result<
                 "actual_start": opt_ts(b.actual_start), "actual_end": opt_ts(b.actual_end), "work_order": b.work_order, "work_order_number": b.wo_number,
                 "customer_name": b.customer, "priority": b.priority, "site": b.site.map(|(la, lo)| json!({"latitude": money(la), "longitude": money(lo)})),
                 "travel": travel,
+                "resources": held.iter().filter(|h| h.0 == b.appointment).map(|h| json!({"id": h.1, "name": h.2})).collect::<Vec<_>>(),
             }));
             if let Some(site) = b.site {
                 last = Some((local, site, b.number.clone()));
@@ -325,6 +371,9 @@ pub async fn board(k: &Kernel, ctx: &Ctx, query: &Map<String, Value>) -> Result<
             "available_hours": if t.windows.is_empty() { Value::Null } else { hours(working.iter().map(|(a, z)| clip(*a, *z)).sum()) },
             "booked_hours": hours(mine.iter().filter(|b| b.busy).map(|b| clip(b.start, b.end)).sum()),
             "appointments": visits,
+            "time_off": off.iter().filter(|o| o.technician == t.id)
+                .map(|o| json!({"id": o.id, "reason": o.reason, "start": ts_value(o.start.max(start)), "end": ts_value(o.end.min(end))}))
+                .collect::<Vec<_>>(),
         }));
     }
 
@@ -369,5 +418,6 @@ pub async fn board(k: &Kernel, ctx: &Ctx, query: &Map<String, Value>) -> Result<
     Ok(json!({
         "from": from.to_string(), "to": to.to_string(), "time_zone": tz.name(), "travel_speed_kmh": money(settings.speed_kmh),
         "technicians": people, "unscheduled": unscheduled,
+        "resources": kept.iter().map(|(rid, name, kind, active)| json!({"id": rid, "name": name, "kind": kind, "active": active})).collect::<Vec<_>>(),
     }))
 }

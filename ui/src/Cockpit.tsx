@@ -5,15 +5,15 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useCallback, useState } from "react";
-import { Link } from "react-router";
-import { api, docPath, formatDecimal, formatDate, t as tr, isolate } from "@ferrum/client";
+import { Link, useNavigate } from "react-router";
+import { api, docPath, formatDecimal, formatDate, newKey, t as tr, isolate } from "@ferrum/client";
 import { Alert, Badge, Button, confirmDialog, Dialog, Field, Icon, ListSkeleton, statusTone, TabPanel, Tabs, toast, useLiveEntity } from "@ferrum/kit";
 import { can, CollabPanel, type EntityMeta, LinkTitle, RecordFields, useMetaIndex } from "@ferrum/records";
 import { reason } from "./api";
 import { billed, costs, history, hoursText, type InvoiceItem, margin, steps } from "./job";
 import { Refusals, type View } from "./JobSheet";
 import { Photos, Signoff } from "./Proof";
-import { Checklist, Expenses, Parts, Time } from "./Sections";
+import { Checklist, Expenses, Parts, Tasks, Time } from "./Sections";
 import { slaChip, slaClocks } from "./sla";
 import { INVOICE_TONE, priorityTone, tone } from "./status";
 import { clock, dayLabel, dayOf, stamp } from "./time";
@@ -57,6 +57,138 @@ function CancelDialog({ onClose, onCancel }: { onClose: () => void; onCancel: (w
   );
 }
 
+/** Why a job waits (the server's reasons for a hold). */
+const HOLD_REASONS = ["Waiting for Customer", "Waiting for Parts", "Other"];
+
+/** What putting a job on hold sends: the reason, and the note when there is one. */
+export function holdBody(reason: string, note: string): { reason: string; note?: string } {
+  const n = note.trim();
+  return n ? { reason, note: n } : { reason };
+}
+
+/** Puts the job on hold; the server's words when it refuses (a technician may not), else null. */
+export async function holdJob(v: View, reason: string, note: string): Promise<string | null> {
+  const out = await v.run("hold", holdBody(reason, note));
+  if (out.ok) return null;
+  v.setRefused(out.fields);
+  return out.message ?? tr("That did not work.");
+}
+
+/** One key for one dialog: every try of the same request sends it, so the server does it once. */
+export function onceKey(make: () => string = newKey): () => string {
+  let key: string | null = null;
+  return () => (key ??= make());
+}
+
+export const followUpMade = (number: string) => tr("Follow-up {number} is created.", { number });
+
+function HoldDialog({ onClose, onHold }: { onClose: () => void; onHold: (reason: string, note: string) => Promise<void> }) {
+  const [why, setWhy] = useState(HOLD_REASONS[0]);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    await onHold(why, note);
+    setBusy(false);
+  };
+  return (
+    <Dialog open onClose={onClose} title={tr("Put on hold")}>
+      <form className="stack" onSubmit={submit}>
+        <Field label={tr("Reason")} htmlFor="hold-why" required>
+          <select id="hold-why" className="select" value={why} onChange={(e) => setWhy(e.target.value)}>
+            {HOLD_REASONS.map((r) => (
+              <option key={r} value={r}>
+                {tr(r)}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label={tr("Note")} htmlFor="hold-note">
+          <input id="hold-note" className="input" maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} />
+        </Field>
+        <div className="row" style={{ justifyContent: "flex-end" }}>
+          <Button onClick={onClose}>{tr("Cancel")}</Button>
+          <Button type="submit" variant="primary" loading={busy}>
+            {tr("Put on hold")}
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+function FollowUpDialog({ id, office, onClose }: { id: string; office: boolean; onClose: () => void }) {
+  const [what, setWhat] = useState("");
+  const [workType, setWorkType] = useState("");
+  const [priority, setPriority] = useState("");
+  const [busy, setBusy] = useState(false);
+  // Made when the dialog opens and sent with every try: one follow-up however often it is pressed.
+  const [key] = useState(() => onceKey());
+  const navigate = useNavigate();
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!what.trim()) return;
+    setBusy(true);
+    try {
+      const made = await api.post<{ id: string; number?: string | null }>(
+        docPath("ServiceWorkOrder", id, "actions", "create_follow_up"),
+        { description: what.trim(), work_type: workType || undefined, priority: priority || undefined },
+        { idempotencyKey: key() },
+      );
+      // A technician does not see a job until it is planned with them: the number is what they get.
+      toast(followUpMade(made.number ?? ""), "success", office ? { action: { label: tr("Open"), onSelect: () => void navigate(`/w/${made.id}`) } } : {});
+      onClose();
+    } catch (err) {
+      toast(reason(err), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog open onClose={onClose} title={tr("Create a follow-up")}>
+      <form className="stack" onSubmit={submit}>
+        <Field label={tr("What is to be done")} htmlFor="fu-what" required>
+          <textarea id="fu-what" className="textarea" rows={3} maxLength={20000} value={what} onChange={(e) => setWhat(e.target.value)} />
+        </Field>
+        <Field label={tr("Work type")} htmlFor="fu-type">
+          <select id="fu-type" className="select" value={workType} onChange={(e) => setWorkType(e.target.value)}>
+            <option value="">{tr("As this job")}</option>
+            {["Repair", "Installation", "Maintenance", "Inspection"].map((w) => (
+              <option key={w} value={w}>
+                {tr(w)}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label={tr("Priority")} htmlFor="fu-priority">
+          <select id="fu-priority" className="select" value={priority} onChange={(e) => setPriority(e.target.value)}>
+            <option value="">{tr("As this job")}</option>
+            {["Low", "Medium", "High", "Urgent"].map((p) => (
+              <option key={p} value={p}>
+                {tr(p)}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <div className="row" style={{ justifyContent: "flex-end" }}>
+          <Button onClick={onClose}>{tr("Cancel")}</Button>
+          <Button type="submit" variant="primary" loading={busy} disabled={!what.trim()}>
+            {tr("Create a follow-up")}
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+interface HoldRow {
+  reason?: string | null;
+  note?: string | null;
+  from_time?: string | null;
+  to_time?: string | null;
+}
+
 export function Cockpit({ v, meta }: { v: View; meta: EntityMeta }) {
   const { ctx } = v;
   const { doc, id, zone } = ctx;
@@ -64,6 +196,8 @@ export function Cockpit({ v, meta }: { v: View; meta: EntityMeta }) {
   const index = useMetaIndex().data;
   const [tab, setTab] = useState<"job" | "discussion">("job");
   const [cancelling, setCancelling] = useState(false);
+  const [holding, setHolding] = useState(false);
+  const [following, setFollowing] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [link, setLink] = useState<string | null>(null);
   const status = String(doc.status ?? "");
@@ -140,6 +274,18 @@ export function Cockpit({ v, meta }: { v: View; meta: EntityMeta }) {
     const ok = await confirmDialog({ title: tr("Complete this work order?"), message: tr("The parts leave stock and the work order is locked."), confirmLabel: tr("Complete") });
     if (ok) await act("complete", tr("The work order is completed."));
   };
+  const onHold = doc.on_hold === true;
+  const openHold = onHold ? (Array.isArray(doc.holds) ? (doc.holds as HoldRow[]) : []).find((h) => !h.to_time) : undefined;
+  const parentId = text(doc.parent_work_order);
+  const hold = async (why: string, note: string) => {
+    setBusy("hold");
+    const refused = await holdJob(v, why, note);
+    setBusy(null);
+    if (refused) return void toast(refused, "error");
+    v.setRefused([]);
+    toast(tr("The work order is on hold."));
+    setHolding(false);
+  };
   const cancel = async (why: string) => {
     if (await act("cancel_work_order", tr("The work order is cancelled."), { reason: why || undefined })) setCancelling(false);
   };
@@ -207,6 +353,21 @@ export function Cockpit({ v, meta }: { v: View; meta: EntityMeta }) {
               {tr("Create the invoice")}
             </Button>
           )}
+          {!cancelled && !submitted && canWrite && !onHold && ["New", "Scheduled", "Dispatched"].includes(status) && (
+            <Button loading={busy === "hold"} onClick={() => setHolding(true)}>
+              {tr("Put on hold")}
+            </Button>
+          )}
+          {!cancelled && !submitted && canWrite && onHold && (
+            <Button variant="primary" loading={busy === "resume"} onClick={() => void act("resume", tr("The work order is resumed."))}>
+              {tr("Resume")}
+            </Button>
+          )}
+          {["On Site", "Completed", "Invoiced"].includes(status) && (
+            <Button icon="plus" onClick={() => setFollowing(true)}>
+              {tr("Create a follow-up")}
+            </Button>
+          )}
           {!cancelled && !submitted && canWrite && (
             <Button variant="danger" onClick={() => setCancelling(true)}>
               {tr("Cancel")}
@@ -235,6 +396,21 @@ export function Cockpit({ v, meta }: { v: View; meta: EntityMeta }) {
           {tr("Cancelled")}{text(doc.cancelled_at) ? ` ${stamp(Date.parse(String(doc.cancelled_at)), zone)}` : ""}
           {text(doc.cancellation_reason) ? `: ${text(doc.cancellation_reason)}` : "."}
         </Alert>
+      )}
+      {onHold && (
+        <Alert tone="warning">
+          {isolate(
+            tr("On hold since {time}: {reason}", {
+              time: openHold?.from_time ? stamp(Date.parse(openHold.from_time), zone) : "",
+              reason: [openHold?.reason, text(openHold?.note)].filter(Boolean).join(", "),
+            }),
+          )}
+        </Alert>
+      )}
+      {parentId && (
+        <p className="faint">
+          <Link to={`/w/${parentId}`}>{isolate(tr("Follows {number}", { number: titles.parent_work_order ?? parentId }))}</Link>
+        </p>
       )}
       <Refusals list={ctx.refused} />
 
@@ -387,6 +563,7 @@ export function Cockpit({ v, meta }: { v: View; meta: EntityMeta }) {
               <Checklist ctx={ctx} />
               <Photos ctx={ctx} />
               <Parts ctx={ctx} />
+              <Tasks ctx={ctx} />
               <Time ctx={ctx} />
               <Expenses ctx={ctx} />
               <Signoff ctx={ctx} />
@@ -526,6 +703,8 @@ export function Cockpit({ v, meta }: { v: View; meta: EntityMeta }) {
         </aside>
       </div>
       {cancelling && <CancelDialog onClose={() => setCancelling(false)} onCancel={cancel} />}
+      {holding && <HoldDialog onClose={() => setHolding(false)} onHold={hold} />}
+      {following && <FollowUpDialog id={id} office onClose={() => setFollowing(false)} />}
     </div>
   );
 }

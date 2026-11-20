@@ -14,7 +14,7 @@ import { Photos, Signoff } from "./Proof";
 import { sentence } from "./reason";
 import { slaChip } from "./sla";
 import { priorityTone, tone } from "./status";
-import { type Ctx, Checklist, Expenses, Parts, Time } from "./Sections";
+import { type Ctx, Checklist, Expenses, Parts, Tasks, Time } from "./Sections";
 import { clock, dayLabel, dayOf, span } from "./time";
 import type { Outcome } from "./useWork";
 
@@ -205,6 +205,7 @@ export function JobSheet({ v }: { v: View }) {
 
       <Checklist ctx={ctx} />
       <Parts ctx={ctx} />
+      <Tasks ctx={ctx} />
       <Time ctx={ctx} />
       <Expenses ctx={ctx} />
       <Photos ctx={ctx} />

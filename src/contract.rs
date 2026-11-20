@@ -7,8 +7,9 @@ use crate::logic;
 use crate::{int, linked};
 use async_trait::async_trait;
 use chrono::{Duration, NaiveDate};
-use ferrum_domain::util::{date, id, s, set, sys};
-use ferrum_kernel::{Ctx, Doc, DocHook, Error, HookCtx, Kernel, Result, with_retry};
+use ferrum_domain::util::{d, date, id, s, set, sys};
+use ferrum_kernel::{Ctx, Doc, DocHook, Error, FieldError, HookCtx, Kernel, Result, with_retry};
+use rust_decimal::Decimal;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -43,7 +44,15 @@ impl DocHook for ContractHook {
         {
             return Err(Error::field("equipment", "belongs to another customer"));
         }
-        Ok(())
+        let mut errors = Vec::new();
+        if let Some(cal) = crate::setup::named_calendar(hc, doc, &mut errors).await? {
+            for f in ["sla_response_hours", "sla_resolution_hours"] {
+                if let Some(why) = Some(d(doc, f)).filter(|h| *h > Decimal::ZERO).and_then(|h| crate::setup::misfit(&cal, h)) {
+                    errors.push(FieldError::new(f, why));
+                }
+            }
+        }
+        if errors.is_empty() { Ok(()) } else { Err(Error::Validation(errors)) }
     }
 
     async fn on_submit(&self, hc: &mut HookCtx<'_>, doc: &Doc) -> Result<()> {

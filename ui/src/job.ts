@@ -17,6 +17,16 @@ export interface CheckRow {
   notes?: string | null;
 }
 
+/** A price-book task done on the job, at the price it had when it was added. */
+export interface TaskRow {
+  id: string;
+  task?: string | null;
+  task_name?: string | null;
+  qty?: string | number | null;
+  price?: string | null;
+  client_ref?: string | null;
+}
+
 export interface PartRow {
   id: string;
   item?: string | null;

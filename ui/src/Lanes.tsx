@@ -7,7 +7,7 @@
 import { type DragEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, useState } from "react";
 import { initials, t as tr, isolate } from "@ferrum/client";
 import { Icon } from "@ferrum/kit";
-import { type Axis, type Lane, type Placed, type Visit, at, isMovable, load, offHours, place, resized, slotAt } from "./board";
+import { type Axis, type Lane, type Placed, type Visit, at, isMovable, load, offHours, place, resized, slotAt, timeOff } from "./board";
 import { clock, hourLabel, MINUTE, span } from "./time";
 
 /** What the pointer is holding: a waiting job, or a visit already on the board. */
@@ -178,6 +178,7 @@ function LaneRow({
 }) {
   const { items, rows } = useMemo(() => place(lane, axis), [lane, axis]);
   const off = useMemo(() => offHours(lane, axis), [lane, axis]);
+  const away = useMemo(() => timeOff(lane, axis), [lane, axis]);
   const l = load(lane);
   const here = hover?.lane === lane.technician ? hover : null;
 
@@ -233,6 +234,17 @@ function LaneRow({
       >
         {off.map((o) => (
           <span key={o.from} className="fs-off" style={{ left: o.from * perMin, width: (o.to - o.from) * perMin }} aria-hidden="true" />
+        ))}
+        {away.map((o) => (
+          <span
+            key={`${o.from}-${o.reason}`}
+            className="fs-timeoff"
+            role="img"
+            style={{ left: o.from * perMin, width: (o.to - o.from) * perMin }}
+            aria-label={tr("Off: {reason}, {from} to {to}", { reason: o.reason, from: clock(o.start, lane.time_zone), to: clock(o.end, lane.time_zone) })}
+          >
+            {isolate(o.reason)}
+          </span>
         ))}
         {!items.length && <span className="fs-free faint">{l.available === 0 ? tr("Not working") : tr("No jobs")}</span>}
         {items.map((p) => (

@@ -212,8 +212,8 @@ export function Dispatch() {
   };
   const between = (s: Slot) => `${clock(s.start, zone)}–${clock(s.end, zone)}`;
 
-  const assign: DrawerOps["assign"] = (job, lane, slot) =>
-    attempt(lane, (b) => withJobScheduled(b, job.work_order, lane, slot.start, slot.end), () => scheduleJob(job.work_order, [lane], slot.start, slot.end), tr("{number} is with {lane}, {slot}. Dispatch it to tell them.", { number: job.number, lane: laneName(lane), slot: between(slot) }));
+  const assign: DrawerOps["assign"] = (job, lane, slot, resources) =>
+    attempt(lane, (b) => withJobScheduled(b, job.work_order, lane, slot.start, slot.end), () => scheduleJob(job.work_order, [lane], slot.start, slot.end, resources), tr("{number} is with {lane}, {slot}. Dispatch it to tell them.", { number: job.number, lane: laneName(lane), slot: between(slot) }));
   const relocate: DrawerOps["relocate"] = (visit, from, to, slot, add) =>
     attempt(
       to,

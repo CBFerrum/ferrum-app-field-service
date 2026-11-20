@@ -326,6 +326,21 @@
   background: repeating-linear-gradient(135deg, var(--surface-2) 0 6px, var(--surface-3) 6px 7px);
 }
 
+/* A technician's time off: named in words, not only by its shading. */
+.fs-timeoff {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  overflow: hidden;
+  padding: 4px 8px;
+  background: repeating-linear-gradient(45deg, var(--surface-2) 0 6px, var(--surface-3) 6px 9px);
+  border-inline: 2px solid var(--border-strong);
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .fs-free {
   position: absolute;
   top: 50%;

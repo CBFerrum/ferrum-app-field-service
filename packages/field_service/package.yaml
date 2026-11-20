@@ -1,5 +1,5 @@
 package: field_service
-version: 0.2.0
+version: 0.7.0
 label: Field Service
 description: "Field service: service requests, work orders, technician scheduling and dispatch, parts and time, checklists, signatures and invoicing"
 depends: [core, selling, inventory, accounting]
@@ -9,8 +9,8 @@ modules:
     label: Field Service
     icon: truck
     order: 46
-    items: [ServiceWorkOrder, ServiceAppointment, ServiceRequest, ServiceContract, CustomerEquipment, Technician, ServiceTerritory, ServiceSkill,
-            ServiceChecklistTemplate, FieldServiceSettings, report:fs_work_order_summary, report:fs_first_time_fix, report:fs_sla_compliance,
+    items: [ServiceWorkOrder, ServiceAppointment, ServiceRequest, ServiceContract, CustomerEquipment, Technician, TechnicianTimeOff, ServiceTerritory, ServiceSkill, ServiceResource,
+            ServiceChecklistTemplate, ServiceTask, FieldServiceSettings, report:fs_work_order_summary, report:fs_first_time_fix, report:fs_sla_compliance,
             report:fs_technician_utilization, report:fs_parts_consumption, report:fs_contract_revenue]
 
 # What a personal-data request exports and erases for a site contact (their email).
@@ -25,8 +25,11 @@ roles:
       - {entity: FieldServiceSettings, read: true, write: true, create: true}
       - {entity: ServiceTerritory, read: true, write: true, create: true, delete: true}
       - {entity: ServiceSkill, read: true, write: true, create: true, delete: true}
+      - {entity: ServiceResource, read: true, write: true, create: true, delete: true, export: true}
       - {entity: Technician, read: true, write: true, create: true, delete: true, export: true, import: true, read_groups: [costing], write_groups: [costing]}
+      - {entity: TechnicianTimeOff, read: true, write: true, create: true, delete: true, export: true}
       - {entity: ServiceChecklistTemplate, read: true, write: true, create: true, delete: true}
+      - {entity: ServiceTask, read: true, write: true, create: true, delete: true, export: true, import: true}
       - {entity: CustomerEquipment, read: true, write: true, create: true, delete: true, export: true, import: true}
       - {entity: ServiceRequest, read: true, write: true, create: true, delete: true, export: true}
       - {entity: ServiceWorkOrder, read: true, write: true, create: true, delete: true, submit: true, cancel: true, export: true, read_groups: [planning, costing], write_groups: [planning, costing]}
@@ -53,8 +56,11 @@ roles:
       - {entity: FieldServiceSettings, read: true}
       - {entity: ServiceTerritory, read: true}
       - {entity: ServiceSkill, read: true}
+      - {entity: ServiceResource, read: true, write: true, create: true}
       - {entity: Technician, read: true}
+      - {entity: TechnicianTimeOff, read: true, write: true, create: true, delete: true, export: true}
       - {entity: ServiceChecklistTemplate, read: true}
+      - {entity: ServiceTask, read: true}
       - {entity: CustomerEquipment, read: true, write: true, create: true, export: true}
       - {entity: ServiceRequest, read: true, write: true, create: true, delete: true, export: true}
       - {entity: ServiceWorkOrder, read: true, write: true, create: true, delete: true, submit: true, export: true, read_groups: [planning], write_groups: [planning]}
@@ -72,9 +78,12 @@ roles:
       - {entity: ServiceAppointment, read: true, if_owner: true}
       - {entity: ServiceRequest, read: true, create: true, if_owner: true}
       - {entity: Technician, read: true}
+      - {entity: TechnicianTimeOff, read: true, if_owner: true}
       - {entity: CustomerEquipment, read: true}
       - {entity: ServiceChecklistTemplate, read: true}
+      - {entity: ServiceTask, read: true}
       - {entity: ServiceSkill, read: true}
+      - {entity: ServiceResource, read: true}
       - {entity: ServiceTerritory, read: true}
       - {entity: FieldServiceSettings, read: true}
       - {entity: Customer, read: true}

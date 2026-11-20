@@ -5,6 +5,12 @@ const at = (iso: string) => Date.parse(iso);
 const now = at("2026-11-02T10:00:00Z");
 
 describe("the service-level chip", () => {
+  it("paused_reads_paused: a job on hold says its clock is stopped", () => {
+    const chip = slaChip({ sla_status: "Paused", response_due: "2026-11-02T12:40:00Z", resolution_due: "2026-11-03T08:00:00Z" }, now, "UTC");
+    expect(chip).toMatchObject({ tone: "neutral", text: "Service level paused" });
+    expect(chip?.title).toContain("Response due");
+  });
+
   it("says nothing for a job with no target", () => {
     expect(slaChip({ sla_status: null }, now, "UTC")).toBeNull();
     expect(slaChip({}, now, "UTC")).toBeNull();

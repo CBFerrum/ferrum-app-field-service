@@ -33,6 +33,24 @@ export interface Visit {
   priority: string | null;
   site: Site | null;
   travel: Travel | null;
+  /** The resources (vehicles, tools) the visit holds; absent from an older server. */
+  resources?: { id: string; name: string }[];
+}
+
+/** A stretch a technician cannot be booked, clipped to the board's days. */
+export interface TimeOff {
+  id: string;
+  reason: string;
+  start: string;
+  end: string;
+}
+
+/** A vehicle or tool a visit can hold. */
+export interface Resource {
+  id: string;
+  name: string;
+  kind: string;
+  active: boolean;
 }
 
 export interface Lane {
@@ -48,6 +66,8 @@ export interface Lane {
   available_hours: string | null;
   booked_hours: string;
   appointments: Visit[];
+  /** Absent from an older server. */
+  time_off?: TimeOff[];
 }
 
 /** A work order waiting to be scheduled. */
@@ -77,6 +97,8 @@ export interface Board {
   travel_speed_kmh: string;
   technicians: Lane[];
   unscheduled: Job[];
+  /** The active resources, for the planner; absent from an older server. */
+  resources?: Resource[];
 }
 
 /** Statuses that hold a technician's time. */
@@ -221,6 +243,16 @@ export function offHours(lane: Pick<Lane, "working_hours" | "available_hours">, 
   if (cursor < axis.minutes) out.push({ from: cursor, to: axis.minutes });
   return out;
 }
+
+/** A lane's time off as stretches of the axis (minutes), with what each is. */
+export function timeOff(lane: Pick<Lane, "time_off">, axis: Axis): { from: number; to: number; reason: string; start: number; end: number }[] {
+  return (lane.time_off ?? [])
+    .map((o) => ({ from: Math.max(0, at(axis, ms(o.start))), to: Math.min(axis.minutes, at(axis, ms(o.end))), reason: o.reason, start: ms(o.start), end: ms(o.end) }))
+    .filter((o) => o.to > o.from);
+}
+
+/** The resources a visit holds (none from an older server). */
+export const visitResources = (v: Pick<Visit, "resources">) => v.resources ?? [];
 
 /** Hours of busy visits within [from, to), the way the server counts them. */
 export function bookedHours(visits: Pick<Visit, "status" | "start" | "end">[], from: number, to: number): number {

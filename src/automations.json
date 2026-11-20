@@ -1,0 +1,17 @@
+[
+  {
+    "id": "05cfeb1d-fdb8-4d8e-b18a-9dc70ca18dca",
+    "name": "Field Service: service level at risk",
+    "entity": "ServiceWorkOrder",
+    "event": "updated",
+    "is_active": true,
+    "condition": "doc.sla_status == 'At Risk' && old.sla_status != 'At Risk'",
+    "actions": [
+      {
+        "type": "notify",
+        "to": "owner",
+        "title": "'Service level at risk on ' + doc.number + ' ' + doc.customer_name"
+      }
+    ]
+  }
+]

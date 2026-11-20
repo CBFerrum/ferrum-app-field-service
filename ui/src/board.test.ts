@@ -15,8 +15,10 @@ import {
   resized,
   skillsAsked,
   slotAt,
+  timeOff,
   undispatched,
   type Visit,
+  visitResources,
   weekOf,
   workday,
   withJobScheduled,
@@ -354,5 +356,14 @@ describe("a week of days", () => {
   it("leaves hours open for a technician with none set", () => {
     const { rows } = weekOf({ technicians: [{ ...row, available_hours: null, working_hours: [] }], time_zone: "UTC" }, monday);
     expect(rows[0].cells.every((c) => c.available === null && !c.over)).toBe(true);
+  });
+});
+
+describe("an answer from an older server", () => {
+  it("a_board_without_time_off_or_resources_still_loads", () => {
+    const old = { technician: "a", technician_name: "A", user_email: null, territory: null, territory_name: null, time_zone: "UTC", home: null,
+      working_hours: [], available_hours: null, booked_hours: "0", appointments: [] } as Lane;
+    expect(timeOff(old, axisFor("2026-11-02", "UTC", [old]))).toEqual([]);
+    expect(visitResources({ appointment: "x" } as Visit)).toEqual([]);
   });
 });

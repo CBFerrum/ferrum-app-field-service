@@ -24,6 +24,7 @@ mod reports;
 mod request;
 mod setup;
 mod site;
+mod timeoff;
 mod work_order;
 
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
@@ -44,6 +45,7 @@ pub fn register(hooks: &mut HookRegistry) {
     hooks
         .register("FieldServiceSettings", Arc::new(setup::SettingsHook))
         .register("Technician", Arc::new(setup::TechnicianHook))
+        .register("TechnicianTimeOff", Arc::new(timeoff::TimeOffHook))
         .register("CustomerEquipment", Arc::new(setup::EquipmentHook))
         .register("ServiceRequest", Arc::new(request::RequestHook))
         .register("ServiceWorkOrder", Arc::new(work_order::WorkOrderHook))
@@ -59,12 +61,13 @@ pub fn reports() -> Vec<Arc<dyn ReportSource>> {
 }
 
 /// One workspace's upkeep, which the platform runs about once a minute where Field Service is installed, on whichever
-/// replica is free, and may run again: creates the work orders of due contract visits (once per visit), expires ended
+/// replica is free, and may run again: makes the notices the workspace starts with (once), creates the work orders of due contract visits (once per visit), expires ended
 /// contracts and refreshes the SLA verdicts of open work orders.
 pub async fn maintenance(k: &Kernel, tenant: Uuid) -> Result<()> {
     let res = async {
         let schema = k.registry.schema(tenant).await?;
         let ctx = Ctx::system(tenant, schema);
+        setup::ensure_defaults(k, &ctx).await?;
         let generated = contract::generate_due(k, &ctx).await?;
         let expired = contract::expire(k, &ctx).await?;
         let refreshed = work_order::refresh_slas(k, &ctx).await?;
@@ -181,7 +184,7 @@ mod tests {
         all.extend(ferrum_app_erp::packages().expect("ERP's packages"));
         let ours = super::packages().expect("app packages parse");
         assert_eq!(ours.iter().map(|p| p.name()).collect::<Vec<_>>(), ["field_service"]);
-        assert_eq!(ours[0].sql.len(), 1, "the exclusion constraint ships with the package");
+        assert_eq!(ours[0].sql.len(), 3, "the exclusion constraints and the time-off index ship with the package");
         all.extend(ours);
         ferrum_meta::Catalog::from_packages(all).expect("the app's metadata validates with the platform's");
         assert!(super::MANIFEST.contains("id: field-service") && super::MANIFEST.contains("packages: [field_service]"));

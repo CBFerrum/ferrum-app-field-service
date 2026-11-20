@@ -5,8 +5,9 @@ use crate::logic::{self, Window};
 use async_trait::async_trait;
 use chrono_tz::Tz;
 use ferrum_domain::util::{d, id, rows, s, set, sys};
-use ferrum_kernel::{Ctx, Doc, DocHook, Error, FieldError, HookCtx, Kernel, Result, Tx};
+use ferrum_kernel::{Calendar, Ctx, Doc, DocHook, Error, FieldError, HookCtx, Kernel, Result, Tx};
 use rust_decimal::Decimal;
+use rust_decimal::prelude::ToPrimitive;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
@@ -16,6 +17,9 @@ use uuid::Uuid;
 pub struct Settings {
     pub labour_item: Option<Uuid>,
     pub expense_item: Option<Uuid>,
+    /// The item a call-out is invoiced as, and its charge per visit on site (zero: none).
+    pub callout_item: Option<Uuid>,
+    pub callout_charge: Decimal,
     pub labour_step: i64,
     pub speed_kmh: Decimal,
     pub default_duration: i64,
@@ -29,6 +33,8 @@ pub struct Settings {
     /// priority → (response hours, resolution hours)
     pub sla: HashMap<String, (Decimal, Decimal)>,
     pub default_hours: Vec<Window>,
+    /// The business calendar response and resolution times count on, by name.
+    pub sla_calendar: Option<String>,
 }
 
 impl Settings {
@@ -49,6 +55,8 @@ impl Settings {
         Settings {
             labour_item: id(doc, "labour_item"),
             expense_item: id(doc, "expense_item"),
+            callout_item: id(doc, "callout_item"),
+            callout_charge: d(doc, "callout_charge"),
             labour_step: int("labour_increment_minutes", 1),
             speed_kmh: if speed > Decimal::ZERO { speed } else { Decimal::from(40) },
             default_duration: int("default_duration_minutes", 60),
@@ -64,8 +72,39 @@ impl Settings {
                 .filter_map(|r| Some((s(r, "priority")?.to_string(), (d(r, "response_hours"), d(r, "resolution_hours")))))
                 .collect(),
             default_hours: windows(doc, "default_working_hours"),
+            sla_calendar: s(doc, "sla_calendar").map(str::trim).filter(|n| !n.is_empty()).map(str::to_string),
         }
     }
+}
+
+/// The notices a workspace starts with, as shipped: automations, each with its own id.
+const AUTOMATIONS: &str = include_str!("automations.json");
+
+/// Makes the shipped automations once for the workspace (the settings note that they were made), as the system: a
+/// workspace that rewords, switches off or deletes one is not undone. Runs first in upkeep.
+pub async fn ensure_defaults(k: &Kernel, ctx: &Ctx) -> Result<()> {
+    let system = sys(ctx);
+    let mut tx = k.db.tenant_tx(ctx.tenant).await?;
+    let found = k.find_tx(&system, &mut tx, "FieldServiceSettings", &[], None, 1).await?;
+    tx.commit().await?;
+    if found.first().and_then(|s| s.get("defaults_made")).and_then(Value::as_bool) == Some(true) {
+        return Ok(());
+    }
+    let list: Vec<Value> = serde_json::from_str(AUTOMATIONS).map_err(|e| Error::internal(format!("automations.json: {e}")))?;
+    for a in list {
+        let a = a.as_object().cloned().ok_or_else(|| Error::internal("automations.json: an entry is not an object"))?;
+        ferrum_kernel::automation::save(k, &system, &a).await?;
+    }
+    let mut tx = k.db.tenant_tx(ctx.tenant).await?;
+    let made = Doc::from_iter([("defaults_made".to_string(), Value::Bool(true))]);
+    match found.first().and_then(|s| id(s, "id")) {
+        Some(sid) => k.set_values_tx(&system, &mut tx, "FieldServiceSettings", sid, made).await?,
+        None => {
+            k.insert_tx(&system, &mut tx, "FieldServiceSettings", made).await?;
+        }
+    }
+    tx.commit().await?;
+    Ok(())
 }
 
 /// One `ServiceWorkingHour` row as a window (invalid rows are refused on save).
@@ -92,6 +131,22 @@ fn check_hours(doc: &Doc, table: &str, errors: &mut Vec<FieldError>) {
     }
 }
 
+/// The business calendar `doc` names in `sla_calendar`; a field error when there is none of that name.
+pub(crate) async fn named_calendar(hc: &mut HookCtx<'_>, doc: &Doc, errors: &mut Vec<FieldError>) -> Result<Option<Calendar>> {
+    let Some(name) = s(doc, "sla_calendar").map(str::trim).filter(|n| !n.is_empty()) else { return Ok(None) };
+    let cal = ferrum_kernel::load_calendar(&mut **hc.tx, hc.ctx.tenant, name).await?;
+    if cal.is_none() {
+        errors.push(FieldError::new("sla_calendar", "there is no calendar of this name: make it under Admin, Calendars"));
+    }
+    Ok(cal)
+}
+
+/// Why `hours` of open time from now do not fit in `cal` (the calendar's own words), if they do not.
+pub(crate) fn misfit(cal: &Calendar, hours: Decimal) -> Option<String> {
+    let secs = (hours * Decimal::from(3600)).round().to_u64().unwrap_or(u64::MAX);
+    cal.add_working(chrono::Utc::now(), secs, &[]).err()
+}
+
 fn done(errors: Vec<FieldError>) -> Result<()> {
     if errors.is_empty() { Ok(()) } else { Err(Error::Validation(errors)) }
 }
@@ -100,8 +155,17 @@ pub struct SettingsHook;
 
 #[async_trait]
 impl DocHook for SettingsHook {
-    async fn validate(&self, _hc: &mut HookCtx<'_>, doc: &Doc) -> Result<()> {
+    async fn validate(&self, hc: &mut HookCtx<'_>, doc: &Doc) -> Result<()> {
         let mut errors = Vec::new();
+        if let Some(cal) = named_calendar(hc, doc, &mut errors).await? {
+            for (i, r) in rows(doc, "sla_targets").iter().enumerate() {
+                for f in ["response_hours", "resolution_hours"] {
+                    if let Some(why) = misfit(&cal, d(r, f)) {
+                        errors.push(FieldError::new(f, why).in_row("sla_targets", i));
+                    }
+                }
+            }
+        }
         let mut seen = HashSet::new();
         for (i, r) in rows(doc, "sla_targets").iter().enumerate() {
             if let Some(p) = s(r, "priority")

@@ -4,6 +4,7 @@
 
 use chrono::{DateTime, Datelike, Duration, Months, NaiveDate, NaiveTime, TimeZone, Utc};
 use chrono_tz::Tz;
+use ferrum_kernel::Calendar;
 use rust_decimal::prelude::{FromPrimitive, ToPrimitive};
 use rust_decimal::{Decimal, RoundingStrategy};
 
@@ -136,11 +137,35 @@ fn after(start: Ts, hours: Decimal) -> Ts {
     start + Duration::milliseconds(ms.min(i64::MAX / 4))
 }
 
-/// Deadlines run from `start` in calendar hours. A target is met when its event (arrival on site,
-/// completion) happened by its deadline and breached when it happened later or is still pending
-/// past it at `now`. A pending deadline with less than a quarter of its window left is At Risk.
-pub fn sla_verdict(start: Ts, response_h: Decimal, resolution_h: Decimal, responded: Option<Ts>, resolved: Option<Ts>, now: Ts) -> Verdict {
-    let (response_due, resolution_due) = (after(start, response_h), after(start, resolution_h));
+/// A calendar open every hour of every day: holds alone stop the clock.
+fn round_the_clock() -> Calendar {
+    Calendar {
+        name: String::new(),
+        zone: "UTC".into(),
+        weekends: vec![],
+        holidays: Default::default(),
+        revision: 0,
+        hours: None,
+        exceptions: Default::default(),
+    }
+}
+
+/// When `hours` of service time have passed since `start`: on the calendar's open hours when one is named, not
+/// counting the `stopped` spans (holds). With neither, plain hours, exactly as before calendars and holds. A count
+/// the calendar cannot place (it never opens; naming one is checked against the targets) falls back to plain hours.
+pub fn due(cal: Option<&Calendar>, start: Ts, hours: Decimal, stopped: &[(Ts, Ts)]) -> Ts {
+    if cal.is_none() && stopped.is_empty() {
+        return after(start, hours);
+    }
+    let secs = (hours * Decimal::from(3600)).round().to_u64().unwrap_or(u64::MAX);
+    let fallback = round_the_clock();
+    cal.unwrap_or(&fallback).add_working(start, secs, stopped).unwrap_or_else(|_| after(start, hours))
+}
+
+/// A target is met when its event (arrival on site, completion) happened by its deadline and breached
+/// when it happened later or is still pending past it at `now`. A pending deadline with less than a
+/// quarter of its span from `start` left is At Risk.
+pub fn sla_verdict(start: Ts, response_due: Ts, resolution_due: Ts, responded: Option<Ts>, resolved: Option<Ts>, now: Ts) -> Verdict {
     let breached = |due: Ts, done: Option<Ts>| done.map_or(now > due, |t| t > due);
     let (response_breached, resolution_breached) = (breached(response_due, responded), breached(resolution_due, resolved));
     let status = if response_breached || resolution_breached {
@@ -178,6 +203,8 @@ pub struct Facts {
     pub missing_skills: Vec<String>,
     /// A conflicting active appointment ("FSA-2026-000012 10:00-12:00").
     pub busy_with: Option<String>,
+    /// Time off over the slot ("Leave Mon 2 Nov 08:00 – Fri 6 Nov 18:00").
+    pub off: Option<String>,
     /// `None` when the work order has no territory.
     pub same_territory: Option<bool>,
     pub territory_name: Option<String>,
@@ -209,6 +236,10 @@ pub fn assess(f: &Facts) -> Assessment {
     if let Some(b) = &f.busy_with {
         eligible = false;
         reasons.push(format!("already booked: {b}"));
+    }
+    if let Some(o) = &f.off {
+        eligible = false;
+        reasons.push(format!("off: {o}"));
     }
     let mut score = match f.same_territory {
         Some(true) => {
@@ -327,7 +358,7 @@ mod tests {
     #[test]
     fn service_level_verdicts() {
         let start = t("2026-11-02T08:00:00Z");
-        let (r, z) = (n("4"), n("24"));
+        let (r, z) = (due(None, start, n("4"), &[]), due(None, start, n("24"), &[]));
         let v = sla_verdict(start, r, z, None, None, t("2026-11-02T09:00:00Z"));
         assert_eq!((v.response_due, v.resolution_due, v.status), (t("2026-11-02T12:00:00Z"), t("2026-11-03T08:00:00Z"), "On Track"));
         assert_eq!(sla_verdict(start, r, z, None, None, t("2026-11-02T11:30:00Z")).status, "At Risk", "half an hour of four left");
@@ -339,7 +370,7 @@ mod tests {
         assert_eq!((met.response_breached, met.resolution_breached, met.status), (false, false, "Met"), "done in time stays met");
         let slow = sla_verdict(start, r, z, Some(t("2026-11-02T12:30:00Z")), Some(t("2026-11-02T15:00:00Z")), t("2026-11-09T00:00:00Z"));
         assert_eq!((slow.response_breached, slow.status), (true, "Breached"));
-        assert_eq!(sla_verdict(start, n("1.5"), z, None, None, start).response_due, t("2026-11-02T09:30:00Z"));
+        assert_eq!(due(None, start, n("1.5"), &[]), t("2026-11-02T09:30:00Z"));
     }
 
     #[test]
@@ -351,6 +382,14 @@ mod tests {
         assert_eq!(dates("2026-11-02", "Weeks", 2), ["2026-11-02", "2026-11-16", "2026-11-30", "2026-12-14"]);
         assert_eq!(dates("2026-11-02", "Days", 10), ["2026-11-02", "2026-11-12", "2026-11-22", "2026-12-02"]);
         assert_eq!(visit_date(day("2026-01-01"), "Hourly", 1, 1), None);
+    }
+
+    #[test]
+    fn a_technician_who_is_off_is_not_eligible() {
+        let near = Facts { same_territory: Some(true), within_hours: true, off: Some("Training Tue 3 Nov 09:00–17:00".into()), ..Default::default() };
+        let a = assess(&near);
+        assert!(!a.eligible);
+        assert_eq!(a.reasons[0], "off: Training Tue 3 Nov 09:00–17:00");
     }
 
     #[test]
@@ -368,6 +407,9 @@ mod tests {
         let c = assess(&unskilled);
         assert!(!c.eligible);
         assert_eq!(&c.reasons[..2], ["missing skills: HVAC", "already booked: FSA-1 10:00-12:00"]);
+        let away = assess(&Facts { off: Some("Leave Mon 2 Nov 08:00 – Fri 6 Nov 18:00".into()), ..Facts::default() });
+        assert!(!away.eligible);
+        assert_eq!(away.reasons[0], "off: Leave Mon 2 Nov 08:00 – Fri 6 Nov 18:00");
         let unknown = assess(&Facts::default());
         assert_eq!(unknown.score, 15 + 20 + 10);
     }

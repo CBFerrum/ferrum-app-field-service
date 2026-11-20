@@ -123,6 +123,16 @@
     - {name: cost, type: currency, read_only: true, no_copy: true, perm_group: costing, description: "Stock value issued on completion"}
     - {name: client_ref, type: data, max_length: 64, hidden: true, no_copy: true, description: "The ref a phone added this row under, so that sent again it is not added twice"}
 
+- name: ServiceWorkOrderTask
+  label: Task
+  kind: child
+  fields:
+    - {name: task, type: link, to: ServiceTask, required: true, in_list: true}
+    - {name: task_name, type: data, fetch_from: task.task_name, read_only: true, in_list: true}
+    - {name: qty, type: decimal, required: true, default: 1, min: "0.01", max: "1000", in_list: true}
+    - {name: price, type: currency, read_only: true, no_copy: true, in_list: true, description: "The task's fixed price when it was added"}
+    - {name: client_ref, type: data, max_length: 64, hidden: true, no_copy: true, description: "The ref a phone added this row under, so that sent again it is not added twice"}
+
 - name: ServiceWorkOrderLabour
   label: Labour
   kind: child
@@ -149,6 +159,16 @@
     - {name: amount, type: currency, required: true, min: "0.01", in_list: true}
     - {name: billable, type: check, default: true, in_list: true}
     - {name: client_ref, type: data, max_length: 64, hidden: true, no_copy: true, description: "The ref a phone added this row under, so that sent again it is not added twice"}
+
+- name: ServiceWorkOrderHold
+  label: Hold
+  kind: child
+  fields:
+    - {name: reason, type: select, options: [Waiting for Customer, Waiting for Parts, Other], required: true, in_list: true}
+    - {name: note, type: data, max_length: 300, in_list: true}
+    - {name: from_time, type: datetime, required: true, in_list: true}
+    - {name: to_time, type: datetime, in_list: true}
+    - {name: held_by, type: email}
 
 - name: ServiceWorkOrder
   label: Service Work Order
@@ -184,6 +204,7 @@
     - {name: required_skills, type: table, of: ServiceWorkOrderSkill, perm_group: planning}
     - {name: checklist_template, type: link, to: ServiceChecklistTemplate, perm_group: planning, description: "Choosing a template replaces the checklist with its tasks"}
     - {name: service_request, type: link, to: ServiceRequest, read_only: true, no_copy: true, on_delete: set_null}
+    - {name: parent_work_order, type: link, to: ServiceWorkOrder, read_only: true, no_copy: true, in_filter: true, on_delete: set_null, label: Follow-up Of, description: "The job this one follows"}
     - {name: service_contract, type: link, to: ServiceContract, read_only: true, in_filter: true, description: "The contract covering this job (found from the customer and equipment, or the plan that created it)"}
     - {name: contract_due_date, type: date, read_only: true, no_copy: true, description: "The planned visit of the contract this work order carries out"}
     - {name: status, type: select, options: [New, Scheduled, Dispatched, En Route, On Site, Completed, Invoiced, Cancelled], default: New, read_only: true, no_copy: true, in_list: true, in_filter: true, index: true}
@@ -205,7 +226,10 @@
     - {name: resolution_due, type: datetime, read_only: true, no_copy: true}
     - {name: response_breached, type: check, read_only: true, no_copy: true, in_filter: true}
     - {name: resolution_breached, type: check, read_only: true, no_copy: true, in_filter: true}
-    - {name: sla_status, type: select, label: SLA Status, options: [On Track, At Risk, Breached, Met], read_only: true, no_copy: true, in_list: true, in_filter: true}
+    - {name: sla_status, type: select, label: SLA Status, options: [On Track, At Risk, Paused, Breached, Met], read_only: true, no_copy: true, in_list: true, in_filter: true}
+    - {name: sla_calendar, type: data, read_only: true, no_copy: true, label: Counted On, description: "The calendar its deadlines were counted on; empty: every hour"}
+    - {name: on_hold, type: check, read_only: true, no_copy: true, in_filter: true}
+    - {name: holds, type: table, of: ServiceWorkOrderHold, read_only: true, no_copy: true}
     - {name: under_warranty, type: check, read_only: true, no_copy: true, in_filter: true}
     - {name: parts_covered, type: check, read_only: true, no_copy: true, description: "Parts are free: warranty or contract"}
     - {name: labour_covered, type: check, read_only: true, no_copy: true, description: "Labour is free: warranty or contract"}
@@ -213,6 +237,7 @@
     - {name: parts, type: table, of: ServiceWorkOrderPart}
     - {name: labour, type: table, of: ServiceWorkOrderLabour, no_copy: true, description: "Time is recorded again on a redo (amended) work order"}
     - {name: expenses, type: table, of: ServiceWorkOrderExpense}
+    - {name: tasks, type: table, of: ServiceWorkOrderTask}
     - {name: work_notes, type: text, max_length: 20000}
     - {name: customer_signature, type: attach, no_copy: true, description: "Image of the customer's signature (upload with /api/files)"}
     - {name: signed_by, type: data, max_length: 140, label: Signed By, no_copy: true}
@@ -232,12 +257,13 @@
     - {label: Schedule, fields: [crew, current_appointment, scheduled_start, scheduled_end, travel_started_at, arrived_at, completed_at, visits, first_time_fix]}
     - {label: Checklist, fields: [checklist]}
     - {label: Parts, fields: [parts]}
+    - {label: Tasks, fields: [tasks]}
     - {label: Labour, fields: [labour]}
     - {label: Expenses, fields: [expenses]}
     - {label: Sign-off, fields: [work_notes, customer_signature, signed_by, signed_at]}
-    - {label: Service Level, collapsible: true, fields: [sla_status, sla_start, response_hours, resolution_hours, response_due, resolution_due, response_breached, resolution_breached]}
+    - {label: Service Level, collapsible: true, fields: [sla_status, on_hold, holds, sla_calendar, sla_start, response_hours, resolution_hours, response_due, resolution_due, response_breached, resolution_breached]}
     - {label: Coverage and Billing, collapsible: true, fields: [service_contract, contract_due_date, under_warranty, parts_covered, labour_covered, labour_hours, billable_hours, labour_cost, parts_cost, expense_total, stock_entry, sales_invoice]}
-    - {label: Origin, collapsible: true, fields: [service_request, cancelled_at, cancellation_reason]}
+    - {label: Origin, collapsible: true, fields: [service_request, parent_work_order, cancelled_at, cancellation_reason]}
   unique: [[service_contract, contract_due_date]]
   actions:
     # The work order's page and the dispatch board ask for these with a time: a record page has none.
@@ -275,6 +301,7 @@
         - {name: technician, type: link, to: Technician, label: Technician}
         - {name: technicians, type: data, label: Technicians, description: "Several technicians: their ids separated by commas"}
         - {name: notes, type: text, label: Notes}
+        - {name: resources, type: data, label: Resources, description: "The resources the visit needs: their ids separated by commas"}
       contract:
         effect: transactional_action
         returns:
@@ -287,6 +314,7 @@
             scheduled_end: {type: string}
             appointment_status: {type: string}
             status: {type: [string, "null"]}
+            resources: {type: array, items: {type: string}}
         completion: "The work order has a visit for those technicians in that time, which no other visit of theirs overlaps: its current visit moved, or a new one (a visit under way is ended as Cannot Complete first). Committed with this receipt"
     - name: dispatch
       label: Dispatch
@@ -365,6 +393,48 @@
         effect: transactional_action
         returns: {type: object, properties: {status: {type: string}}}
         completion: "The work order is Cancelled with the reason, its open visits are cancelled and their technicians' time is free, and its service-level clock has stopped"
+    - name: hold
+      label: Put On Hold
+      docstatus: [0]
+      permission: write
+      condition: "doc.on_hold != true && (doc.status == 'New' || doc.status == 'Scheduled' || doc.status == 'Dispatched')"
+      params:
+        - {name: reason, type: select, label: Reason, required: true, options: [Waiting for Customer, Waiting for Parts, Other]}
+        - {name: note, type: data, label: Note}
+      contract:
+        effect: transactional_action
+        compensate_with: resume
+        returns: {type: object, properties: {on_hold: {type: boolean}, sla_status: {type: [string, "null"]}}}
+        completion: "The work order is on hold from now with the reason, and its service-level clock is stopped until it is resumed. Its visits are not changed"
+    - name: resume
+      label: Resume
+      docstatus: [0]
+      permission: write
+      condition: "doc.on_hold == true"
+      contract:
+        effect: transactional_action
+        returns: {type: object, properties: {on_hold: {type: boolean}, sla_status: {type: [string, "null"]}, response_due: {type: [string, "null"]}, resolution_due: {type: [string, "null"]}}}
+        completion: "The hold ends now and the deadlines still running are moved on by the time it lasted, counted on the work order's calendar"
+    - name: create_follow_up
+      label: Create Follow-up
+      docstatus: [0, 1]
+      # The crew may change their own job (their rule's if_owner), dispatchers and managers any: the right to
+      # change the job is the right to raise its follow-up; the handler also asks for the crew or a dispatcher.
+      permission: write
+      condition: "doc.status == 'On Site' || doc.status == 'Completed' || doc.status == 'Invoiced'"
+      params:
+        - {name: description, type: text, label: What Is To Be Done, required: true}
+        - {name: work_type, type: select, label: Work Type, options: [Repair, Installation, Maintenance, Inspection], description: "Left empty, this job's"}
+        - {name: priority, type: select, label: Priority, options: [Low, Medium, High, Urgent], description: "Left empty, this job's"}
+      contract:
+        effect: transactional_action
+        returns:
+          type: object
+          properties:
+            entity: {type: string, const: ServiceWorkOrder}
+            id: {type: string, format: uuid, x-ferrum-link: ServiceWorkOrder}
+            number: {type: [string, "null"]}
+        completion: "A new work order exists for this job's customer, contact, equipment, site and required skills, with the description given, naming this job as the one it follows; it is New, counts its service level from now, and waits to be scheduled. Committed with this receipt"
     - name: create_invoice
       label: Create Sales Invoice
       docstatus: [1]
@@ -378,7 +448,7 @@
             entity: {type: string, const: SalesInvoice}
             id: {type: string, format: uuid, x-ferrum-link: SalesInvoice}
             number: {type: [string, "null"]}
-        completion: "One draft sales invoice exists for the work order's parts, labour and expenses, with what is covered shown free, and the work order is Invoiced and names it. A work order is invoiced once"
+        completion: "One draft sales invoice exists for the work order's parts, its tasks at their fixed prices, labour, expenses and its call-outs, with what is covered shown free, and the work order is Invoiced and names it. A work order is invoiced once"
   list: {columns: [number, customer_name, work_type, priority, status, scheduled_start, sla_status], sort: reported_at desc}
 
 - name: ServiceAppointmentTechnician
@@ -391,6 +461,16 @@
     - {name: slot_start, type: datetime, read_only: true, hidden: true}
     - {name: slot_end, type: datetime, read_only: true, hidden: true}
     - {name: busy, type: check, read_only: true, hidden: true, description: "Reserves the technician's time while the appointment is active"}
+
+- name: ServiceAppointmentResource
+  label: Appointment Resource
+  kind: child
+  fields:
+    - {name: resource, type: link, to: ServiceResource, required: true, in_list: true}
+    - {name: resource_name, type: data, fetch_from: resource.resource_name, read_only: true, in_list: true}
+    - {name: slot_start, type: datetime, read_only: true, hidden: true}
+    - {name: slot_end, type: datetime, read_only: true, hidden: true}
+    - {name: busy, type: check, read_only: true, hidden: true, description: "Reserves the resource while the appointment is active"}
 
 - name: ServiceAppointment
   label: Service Appointment
@@ -407,6 +487,7 @@
     - {name: scheduled_start, type: datetime, required: true, in_list: true, in_filter: true}
     - {name: scheduled_end, type: datetime, required: true, in_list: true}
     - {name: technicians, type: table, of: ServiceAppointmentTechnician, required: true}
+    - {name: resources, type: table, of: ServiceAppointmentResource}
     - {name: travel_started_at, type: datetime, read_only: true, no_copy: true}
     - {name: actual_start, type: datetime, read_only: true, no_copy: true}
     - {name: actual_end, type: datetime, read_only: true, no_copy: true}
@@ -453,6 +534,7 @@
     - {name: estimated_duration_minutes, type: int, label: Visit Duration (Minutes), min: 5, max: 1440}
     - {name: sla_response_hours, type: decimal, label: Response Time (Hours), min: "0", max: "87600", description: "0 = the priority's target from Field Service Settings"}
     - {name: sla_resolution_hours, type: decimal, label: Resolution Time (Hours), min: "0", max: "87600"}
+    - {name: sla_calendar, type: data, max_length: 60, label: Service Hours Calendar, description: "Empty: the calendar of Field Service Settings"}
     - {name: contract_value, type: currency, min: "0", in_list: true}
     - {name: covers_parts, type: check, description: "Parts on the customer's work orders are free while the contract runs"}
     - {name: covers_labour, type: check, description: "Labour on the customer's work orders is free while the contract runs"}
@@ -465,6 +547,6 @@
   form:
     - {label: Contract, fields: [company, customer, customer_name, equipment, start_date, end_date, contract_value, status]}
     - {label: Maintenance Plan, fields: [frequency, repeat_every, first_due_date, lead_days, next_due_date, occurrences, work_type, priority, checklist_template, estimated_duration_minutes]}
-    - {label: Service Level and Coverage, fields: [sla_response_hours, sla_resolution_hours, covers_parts, covers_labour]}
+    - {label: Service Level and Coverage, fields: [sla_response_hours, sla_resolution_hours, sla_calendar, covers_parts, covers_labour]}
     - {label: Terms, collapsible: true, fields: [terms]}
   list: {columns: [number, customer_name, equipment, end_date, next_due_date, status], sort: start_date desc}

@@ -47,9 +47,17 @@ export const act = <T = unknown>(entity: string, id: string, action: string, bod
 export const suggest = (workOrder: string, start: number, end: number, signal?: AbortSignal) =>
   api.post<Suggestions>(docPath("ServiceWorkOrder", workOrder, "actions", "suggest_technicians"), { start: iso(start), end: iso(end) }, { signal });
 
-/** Plans a waiting job: a new appointment for these technicians. */
-export const scheduleJob = (workOrder: string, technicians: string[], start: number, end: number) =>
-  act("ServiceWorkOrder", workOrder, "schedule", { technicians, start: iso(start), end: iso(end) });
+/** What planning a job sends: the technicians, the slot and, when chosen, the resources the visit holds. */
+export const scheduleBody = (technicians: string[], start: number, end: number, resources?: string[]) => ({
+  technicians,
+  start: iso(start),
+  end: iso(end),
+  ...(resources?.length ? { resources } : {}),
+});
+
+/** Plans a waiting job: a new appointment for these technicians (and resources). */
+export const scheduleJob = (workOrder: string, technicians: string[], start: number, end: number, resources?: string[]) =>
+  act("ServiceWorkOrder", workOrder, "schedule", scheduleBody(technicians, start, end, resources));
 
 export const dispatchJob = (workOrder: string) => act("ServiceWorkOrder", workOrder, "dispatch");
 

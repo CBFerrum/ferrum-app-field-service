@@ -30,16 +30,20 @@
     - {name: require_checklist, type: check, label: Require Checklist, default: true, description: "Required checklist items must be done before a work order is completed"}
     - {name: require_signature, type: check, label: Require Customer Signature, default: true, description: "A work order needs the customer's signature and name to be completed"}
     - {name: auto_invoice, type: check, label: Invoice On Completion, description: "Create the draft sales invoice as soon as a work order is completed"}
+    - {name: callout_item, type: link, to: Item, link_filters: {is_stock_item: false}, label: Call-out Item, description: "The service item a call-out is invoiced as"}
+    - {name: callout_charge, type: currency, min: "0", label: Call-out Charge, description: "Invoiced once for each visit that reached the site. Empty or 0: none"}
     - {name: notify_customer, type: check, label: Email Customers, default: true, description: "With the Mail app installed, customers get the visit window, an on-the-way notice and a tracking link"}
     - {name: public_requests, type: check, label: Accept Public Service Requests, description: "Customers may file service requests on the public endpoint without signing in"}
     - {name: tracking_link_days, type: int, label: Tracking Links Valid (Days), default: 30, min: 1, max: 365}
     - {name: sla_targets, type: table, of: ServiceSlaTarget, label: SLA Targets By Priority, description: "Service contracts with their own response and resolution times override these"}
     - {name: default_working_hours, type: table, of: ServiceWorkingHour, description: "For technicians without their own working hours; empty = round the clock"}
+    - {name: sla_calendar, type: data, max_length: 60, label: Service Hours Calendar, description: "A business calendar's name (Admin, Calendars): response and resolution times count only its open hours. Empty: every hour counts"}
+    - {name: defaults_made, type: check, read_only: true, hidden: true, no_copy: true, description: "The notices Field Service starts with are made once; after that they are the workspace's"}
   form:
-    - {label: Invoicing, fields: [labour_item, expense_item, labour_increment_minutes, auto_invoice]}
+    - {label: Invoicing, fields: [labour_item, expense_item, labour_increment_minutes, auto_invoice, callout_item, callout_charge]}
     - {label: Scheduling, fields: [travel_speed_kmh, default_duration_minutes, default_warehouse, default_working_hours]}
     - {label: Completion, fields: [require_checklist, require_signature]}
-    - {label: Service Levels, fields: [sla_targets]}
+    - {label: Service Levels, fields: [sla_targets, sla_calendar]}
     - {label: Customers, fields: [notify_customer, public_requests, tracking_link_days]}
 
 - name: ServiceTerritory
@@ -62,6 +66,21 @@
     - {name: skill_name, type: data, required: true, unique: true, in_list: true}
     - {name: description, type: text}
   list: {columns: [skill_name], sort: skill_name asc}
+
+- name: ServiceResource
+  label: Resource
+  label_plural: Resources
+  kind: master
+  module: field_service
+  title_field: resource_name
+  description: "A vehicle, a tool or anything else a visit needs and only one visit can have at a time."
+  fields:
+    - {name: resource_name, type: data, required: true, unique: true, in_list: true}
+    - {name: kind, type: select, options: [Vehicle, Tool, Other], default: Tool, required: true, in_list: true, in_filter: true}
+    - {name: active, type: check, default: true, in_list: true, in_filter: true, description: "An inactive resource keeps its history and is not booked"}
+    - {name: territory, type: link, to: ServiceTerritory, in_filter: true}
+    - {name: notes, type: text}
+  list: {columns: [resource_name, kind, territory, active], sort: resource_name asc}
 
 - name: TechnicianSkill
   label: Technician Skill
@@ -100,6 +119,26 @@
     - {label: Notes, collapsible: true, fields: [notes]}
   list: {columns: [technician_name, territory, user_email, active], sort: technician_name asc}
 
+- name: TechnicianTimeOff
+  label: Time Off
+  label_plural: Time Off
+  kind: master
+  module: field_service
+  title_field: technician_name
+  owner_fields: [user_email]
+  description: "A stretch of time a technician cannot be booked: leave, sickness, training, their vehicle in for service. No visit is booked into it, and it is not put over a booked visit."
+  fields:
+    - {name: technician, type: link, to: Technician, required: true, in_list: true, in_filter: true}
+    - {name: technician_name, type: data, fetch_from: technician.technician_name, read_only: true, in_list: true}
+    - {name: user_email, type: email, fetch_from: technician.user_email, read_only: true}
+    - {name: reason, type: select, options: [Leave, Sick, Training, Vehicle Service, Other], default: Leave, required: true, in_list: true, in_filter: true}
+    - {name: from_time, type: datetime, required: true, in_list: true, in_filter: true, label: From}
+    - {name: to_time, type: datetime, required: true, in_list: true, label: Until}
+    - {name: note, type: data, max_length: 300, description: "Not for health details"}
+  rules:
+    - {name: ends_after_start, check: "doc.from_time == null || doc.to_time == null || doc.to_time > doc.from_time", field: to_time, message: "is after it starts"}
+  list: {columns: [technician_name, reason, from_time, to_time], sort: from_time desc}
+
 - name: ServiceChecklistTemplateItem
   label: Checklist Template Item
   kind: child
@@ -117,6 +156,21 @@
     - {name: description, type: text}
     - {name: items, type: table, of: ServiceChecklistTemplateItem, label: Tasks, required: true}
   list: {columns: [template_name], sort: template_name asc}
+
+- name: ServiceTask
+  label: Price Book Task
+  label_plural: Price Book
+  kind: master
+  module: field_service
+  title_field: task_name
+  description: "A piece of work with a fixed price: what a job lists when it is done, and what the customer is invoiced for it."
+  fields:
+    - {name: task_name, type: data, required: true, unique: true, in_list: true}
+    - {name: item, type: link, to: Item, required: true, link_filters: {is_stock_item: false}, in_list: true, description: "The service item it is invoiced as"}
+    - {name: price, type: currency, required: true, min: "0", in_list: true, label: Fixed Price, description: "In the company's currency, for one"}
+    - {name: duration_minutes, type: int, min: 1, max: 1440, label: Usual Duration (Minutes)}
+    - {name: active, type: check, default: true, in_list: true, in_filter: true}
+  list: {columns: [task_name, item, price, active], sort: task_name asc}
 
 - name: CustomerEquipment
   label: Customer Equipment

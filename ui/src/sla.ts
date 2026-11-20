@@ -1,5 +1,5 @@
 // What the service-level clock says about a job, in a few words for a chip. The server judges
-// (On Track, At Risk, Breached, Met) and keeps it current; this only phrases what it said, with the
+// (On Track, At Risk, Paused, Breached, Met) and keeps it current; this only phrases what it said, with the
 // time left or overrun taken from the deadline that is still running. Pure, so it is tested.
 
 import { dayOf, span, stamp } from "./time";
@@ -35,6 +35,8 @@ export function slaChip(w: SlaFields, now: number, zone: string): Chip | null {
   const due = running ? Date.parse(running) : NaN;
   const title = Number.isFinite(due) ? (responded ? t("Resolution due {when}", { when: stamp(due, zone) }) : t("Response due {when}", { when: stamp(due, zone) })) : t("Service level: {status}", { status });
   if (status === "Met") return { tone: "green", text: t("Service level met"), title };
+  // On hold: the clock is stopped until the job is resumed.
+  if (status === "Paused") return { tone: "neutral", text: t("Service level paused"), title };
   if (status === "Breached") {
     if (done) return { tone: "red", text: w.resolution_breached ? t("Finished late") : t("Arrived late"), title };
     if (responded && !w.resolution_breached) return { tone: "red", text: t("Arrived late"), title };

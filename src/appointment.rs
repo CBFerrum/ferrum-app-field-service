@@ -61,6 +61,10 @@ fn technician_ids(doc: &Doc) -> Vec<Option<Uuid>> {
     rows(doc, "technicians").iter().map(|r| id(r, "technician")).collect()
 }
 
+fn resource_ids(doc: &Doc) -> Vec<Option<Uuid>> {
+    rows(doc, "resources").iter().map(|r| id(r, "resource")).collect()
+}
+
 /// `Mon 2 Nov 10:00–12:00` in the workspace's time zone.
 pub fn window(ctx: &Ctx, start: Ts, end: Ts) -> String {
     let tz = crate::logic::zone(None, &ctx.schema.timezone);
@@ -77,29 +81,64 @@ pub async fn set_status(k: &Kernel, ctx: &Ctx, tx: &mut Tx, appointment: Uuid, s
     let mut values = extra;
     values.insert("status".into(), json!(status));
     k.set_values_tx(&sys(ctx), tx, "ServiceAppointment", appointment, values).await?;
-    let table = child_table(ctx, "ServiceAppointment", "technicians")?;
-    sqlx::query(sqlx::AssertSqlSafe(format!("update {table} set busy = $3, updated_at = now() where tenant_id = $1 and parent_id = $2 and busy <> $3")))
-        .bind(ctx.tenant)
-        .bind(appointment)
-        .bind(ACTIVE.contains(&status))
+    for field in ["technicians", "resources"] {
+        let table = child_table(ctx, "ServiceAppointment", field)?;
+        sqlx::query(sqlx::AssertSqlSafe(format!("update {table} set busy = $3, updated_at = now() where tenant_id = $1 and parent_id = $2 and busy <> $3")))
+            .bind(ctx.tenant)
+            .bind(appointment)
+            .bind(ACTIVE.contains(&status))
+            .execute(&mut **tx)
+            .await?;
+    }
+    Ok(())
+}
+
+/// Queues everything that books or blocks one technician's time (visits and time off) until the
+/// end of the transaction, so whichever is written second sees the first.
+pub(crate) async fn lock_technician(tx: &mut Tx, tenant: Uuid, technician: Uuid) -> Result<()> {
+    sqlx::query("select pg_advisory_xact_lock(hashtextextended('ferrum:field_service:technician:' || $1::text || ':' || $2::text, 0))")
+        .bind(tenant)
+        .bind(technician)
         .execute(&mut **tx)
         .await?;
     Ok(())
 }
 
 /// Queues bookings of the same technicians (sorted, so two bookings never wait on each other),
-/// then names the active appointments in the way. The exclusion constraint stays the guarantee.
+/// then names the active appointments and the time off in the way. The exclusion constraint stays
+/// the guarantee against double booking; the shared lock is the one against booking into time off.
 async fn check_free(hc: &mut HookCtx<'_>, doc: &Doc, start: Ts, end: Ts) -> Result<Vec<FieldError>> {
     let mut techs: Vec<Uuid> = rows(doc, "technicians").iter().filter_map(|r| id(r, "technician")).collect();
     techs.sort();
     techs.dedup();
     for t in &techs {
-        sqlx::query("select pg_advisory_xact_lock(hashtextextended('ferrum:field_service:technician:' || $1::text || ':' || $2::text, 0))")
+        lock_technician(hc.tx, hc.ctx.tenant, *t).await?;
+    }
+    // Then the resources, sorted: every path locks technicians before resources, so none waits on another.
+    let mut kept: Vec<Uuid> = rows(doc, "resources").iter().filter_map(|r| id(r, "resource")).collect();
+    kept.sort();
+    kept.dedup();
+    for r in &kept {
+        sqlx::query("select pg_advisory_xact_lock(hashtextextended('ferrum:field_service:resource:' || $1::text || ':' || $2::text, 0))")
             .bind(hc.ctx.tenant)
-            .bind(t)
+            .bind(r)
             .execute(&mut **hc.tx)
             .await?;
     }
+    let held = child_table(hc.ctx, "ServiceAppointment", "resources")?;
+    let taken: Vec<(Uuid, String, String, Ts, Ts)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "select t.resource, coalesce(t.resource_name, ''), coalesce(a.number, a.id::text), t.slot_start, t.slot_end from {held} t \
+         join e_service_appointment a on a.tenant_id = t.tenant_id and a.id = t.parent_id \
+         where t.tenant_id = $1 and t.busy and t.resource = any($2) and t.parent_id <> $3 \
+         and tstzrange(t.slot_start, t.slot_end, '[)') && tstzrange($4, $5, '[)') order by t.slot_start"
+    )))
+    .bind(hc.ctx.tenant)
+    .bind(&kept)
+    .bind(id(doc, "id"))
+    .bind(start)
+    .bind(end)
+    .fetch_all(&mut **hc.tx)
+    .await?;
     let table = child_table(hc.ctx, "ServiceAppointment", "technicians")?;
     let clashes: Vec<(Uuid, String, Ts, Ts)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "select t.technician, coalesce(a.number, a.id::text), t.slot_start, t.slot_end from {table} t \
@@ -114,11 +153,29 @@ async fn check_free(hc: &mut HookCtx<'_>, doc: &Doc, start: Ts, end: Ts) -> Resu
     .bind(end)
     .fetch_all(&mut **hc.tx)
     .await?;
+    let off: Vec<(Uuid, String, Ts, Ts)> = sqlx::query_as(
+        "select technician, reason, from_time, to_time from e_technician_time_off \
+         where tenant_id = $1 and technician = any($2) and from_time < $4 and to_time > $3 order by from_time",
+    )
+    .bind(hc.ctx.tenant)
+    .bind(&techs)
+    .bind(start)
+    .bind(end)
+    .fetch_all(&mut **hc.tx)
+    .await?;
     let mut errors = Vec::new();
     for (i, r) in rows(doc, "technicians").iter().enumerate() {
+        let who = s(r, "technician_name").unwrap_or("the technician");
         if let Some((_, number, a, z)) = clashes.iter().find(|c| Some(c.0) == id(r, "technician")) {
-            let who = s(r, "technician_name").unwrap_or("the technician");
             errors.push(FieldError::new("technician", format!("{who} is already booked {} on {number}", window(hc.ctx, *a, *z))).in_row("technicians", i));
+        }
+        if let Some((_, reason, a, z)) = off.iter().find(|o| Some(o.0) == id(r, "technician")) {
+            errors.push(FieldError::new("technician", format!("{who} is off ({reason}) {}", window(hc.ctx, *a, *z))).in_row("technicians", i));
+        }
+    }
+    for (i, r) in rows(doc, "resources").iter().enumerate() {
+        if let Some((_, name, number, a, z)) = taken.iter().find(|c| Some(c.0) == id(r, "resource")) {
+            errors.push(FieldError::new("resource", format!("{name} is already booked {} on {number}", window(hc.ctx, *a, *z))).in_row("resources", i));
         }
     }
     Ok(errors)
@@ -134,7 +191,9 @@ impl DocHook for AppointmentHook {
             if o.get("work_order") != doc.get("work_order") {
                 return Err(Error::field("work_order", "cannot change; cancel this appointment and schedule the other work order"));
             }
-            let moved = ["scheduled_start", "scheduled_end"].iter().any(|f| o.get(*f) != doc.get(*f)) || technician_ids(o) != technician_ids(doc);
+            let moved = ["scheduled_start", "scheduled_end"].iter().any(|f| o.get(*f) != doc.get(*f))
+                || technician_ids(o) != technician_ids(doc)
+                || resource_ids(o) != resource_ids(doc);
             match (moved, s(o, "status").unwrap_or("Scheduled")) {
                 (false, _) | (true, "Scheduled") => {}
                 // Changed after dispatch: it has to be dispatched again.
@@ -149,16 +208,19 @@ impl DocHook for AppointmentHook {
         }
         let busy = ACTIVE.contains(&s(doc, "status").unwrap_or("Scheduled"));
         let (start, end) = (doc.get("scheduled_start").cloned().unwrap_or(Value::Null), doc.get("scheduled_end").cloned().unwrap_or(Value::Null));
-        let technicians: Vec<Value> = rows(doc, "technicians")
-            .into_iter()
-            .map(|mut r| {
-                r.insert("slot_start".into(), start.clone());
-                r.insert("slot_end".into(), end.clone());
-                r.insert("busy".into(), json!(busy));
-                Value::Object(r)
-            })
-            .collect();
-        set(doc, "technicians", Value::Array(technicians));
+        // Every row reserves its technician's or resource's time while the appointment is active.
+        for table in ["technicians", "resources"] {
+            let stamped: Vec<Value> = rows(doc, table)
+                .into_iter()
+                .map(|mut r| {
+                    r.insert("slot_start".into(), start.clone());
+                    r.insert("slot_end".into(), end.clone());
+                    r.insert("busy".into(), json!(busy));
+                    Value::Object(r)
+                })
+                .collect();
+            set(doc, table, Value::Array(stamped));
+        }
         Ok(())
     }
 
@@ -197,6 +259,19 @@ impl DocHook for AppointmentHook {
                 && !ferrum_domain::util::b(&tech, "active")
             {
                 errors.push(FieldError::new("technician", "is inactive").in_row("technicians", i));
+            }
+        }
+        let known: HashSet<Option<Uuid>> = old.as_ref().map(|o| resource_ids(o).into_iter().collect()).unwrap_or_default();
+        let mut seen = HashSet::new();
+        for (i, r) in rows(doc, "resources").iter().enumerate() {
+            let Some(res) = id(r, "resource") else { continue };
+            if !seen.insert(res) {
+                errors.push(FieldError::new("resource", "is listed twice").in_row("resources", i));
+            } else if !known.contains(&Some(res))
+                && let Some(found) = linked(hc.kernel, hc.ctx, hc.tx, "ServiceResource", res).await?
+                && !ferrum_domain::util::b(&found, "active")
+            {
+                errors.push(FieldError::new("resource", "is inactive").in_row("resources", i));
             }
         }
         if !errors.is_empty() {
@@ -311,6 +386,39 @@ pub async fn schedule(hc: &mut HookCtx<'_>, wo: &Doc, params: &Value) -> Result<
         }
     };
     let notes = params.get("notes").and_then(Value::as_str).map(str::to_string);
+    // Absent: a moved visit keeps its resources. Given (even empty): they replace them.
+    let resources: Option<Vec<Uuid>> = match params.get("resources") {
+        None | Some(Value::Null) => None,
+        Some(Value::Array(list)) => Some(
+            list.iter()
+                .map(|v| v.as_str().and_then(|x| x.parse().ok()).ok_or_else(|| Error::field("resources", "must be a list of resource ids")))
+                .collect::<Result<_>>()?,
+        ),
+        Some(Value::String(text)) => Some(
+            text.split(',')
+                .map(str::trim)
+                .filter(|x| !x.is_empty())
+                .map(|x| x.parse().map_err(|_| Error::field("resources", "must be resource ids separated by commas")))
+                .collect::<Result<_>>()?,
+        ),
+        Some(_) => return Err(Error::field("resources", "must be resource ids")),
+    };
+    if resources.as_ref().is_some_and(|r| r.len() > 20) {
+        return Err(Error::field("resources", "at most 20 resources"));
+    }
+    let resource_rows = |existing: Option<&Doc>, list: &[Uuid]| -> Value {
+        Value::Array(
+            list.iter()
+                .map(|r| {
+                    let keep = existing.and_then(|e| rows(e, "resources").into_iter().find(|x| id(x, "resource") == Some(*r)));
+                    match keep.and_then(|x| x.get("id").cloned()) {
+                        Some(rid) => json!({"id": rid, "resource": r.to_string()}),
+                        None => json!({"resource": r.to_string()}),
+                    }
+                })
+                .collect(),
+        )
+    };
     let current = match id(wo, "current_appointment") {
         Some(a) => linked(hc.kernel, hc.ctx, hc.tx, "ServiceAppointment", a).await?,
         None => None,
@@ -333,6 +441,9 @@ pub async fn schedule(hc: &mut HookCtx<'_>, wo: &Doc, params: &Value) -> Result<
         Some(c) => {
             let cid = id(c, "id").ok_or_else(|| Error::internal("appointment without id"))?;
             fields.insert("technicians".into(), Value::Array(technicians.iter().map(|t| row_for(Some(c), t)).collect()));
+            if let Some(list) = &resources {
+                fields.insert("resources".into(), resource_rows(Some(c), list));
+            }
             hc.kernel.update_tx(hc.ctx, hc.tx, "ServiceAppointment", cid, fields, None).await?
         }
         None => {
@@ -344,6 +455,7 @@ pub async fn schedule(hc: &mut HookCtx<'_>, wo: &Doc, params: &Value) -> Result<
             }
             fields.insert("work_order".into(), json!(wo_id.to_string()));
             fields.insert("technicians".into(), Value::Array(technicians.iter().map(|t| row_for(None, t)).collect()));
+            fields.insert("resources".into(), resource_rows(None, resources.as_deref().unwrap_or_default()));
             hc.kernel.insert_tx(hc.ctx, hc.tx, "ServiceAppointment", fields).await?
         }
     };
@@ -353,11 +465,12 @@ pub async fn schedule(hc: &mut HookCtx<'_>, wo: &Doc, params: &Value) -> Result<
     out["scheduled_end"] = appointment.get("scheduled_end").cloned().unwrap_or(Value::Null);
     out["appointment_status"] = appointment.get("status").cloned().unwrap_or(Value::Null);
     out["status"] = now.get("status").cloned().unwrap_or(Value::Null);
+    out["resources"] = Value::Array(rows(&appointment, "resources").iter().filter_map(|r| r.get("resource").cloned()).collect());
     Ok(out)
 }
 
 /// The crew of a work order, or a dispatcher, may move it along.
-fn require_crew_or_dispatcher(ctx: &Ctx, wo: &Doc) -> Result<()> {
+pub(crate) fn require_crew_or_dispatcher(ctx: &Ctx, wo: &Doc) -> Result<()> {
     let me = ctx.email.to_lowercase();
     if is_dispatcher(ctx) || rows(wo, "crew").iter().any(|r| s(r, "user_email") == Some(me.as_str())) {
         Ok(())
@@ -408,6 +521,10 @@ pub async fn advance(hc: &mut HookCtx<'_>, wo: &Doc, to: &str, params: &Value) -
     set_status(hc.kernel, hc.ctx, hc.tx, appt_id, to, stamps).await?;
     if !wo_stamps.is_empty() {
         hc.kernel.set_values_tx(&sys(hc.ctx), hc.tx, "ServiceWorkOrder", wo_id, wo_stamps).await?;
+    }
+    // Arriving ends a hold, at the moment of arrival.
+    if to == "On Site" {
+        work_order::end_hold(hc.kernel, hc.ctx, hc.tx, wo, now).await?;
     }
     work_order::refresh(hc.kernel, hc.ctx, hc.tx, wo_id, None).await?;
     let fresh = get(hc.kernel, hc.ctx, hc.tx, "ServiceWorkOrder", wo_id).await?;
