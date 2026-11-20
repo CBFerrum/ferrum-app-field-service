@@ -7,7 +7,7 @@
 import { type DragEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, useState } from "react";
 import { initials, t as tr, isolate } from "@ferrum/client";
 import { Icon } from "@ferrum/kit";
-import { type Axis, type Lane, type Placed, type Visit, at, isMovable, load, offHours, place, resized, slotAt, timeOff } from "./board";
+import { type Axis, type Lane, type Placed, type Visit, at, isMovable, load, offHours, place, resized, slotAt, timeOff, visitResources } from "./board";
 import { clock, hourLabel, MINUTE, span } from "./time";
 
 /** What the pointer is holding: a waiting job, or a visit already on the board. */
@@ -58,6 +58,7 @@ function Block({ p, lane, axis, perMin, selected, held, tab, ops }: { p: Placed;
   const [a, z] = edge ? [edge.start, edge.end] : [Date.parse(v.start), Date.parse(v.end)];
   const when = `${clock(a, axis.zone)}–${clock(z, axis.zone)}`;
   const tag = TAG[v.status];
+  const kit = visitResources(v).map((r) => r.name).join(", ");
   const late = p.late > 0 && p.travel ? tr("The drive from {origin} takes {minutes} min, but only {value} min are left after that job", { origin: p.travel.origin, minutes: p.travel.minutes, value: p.travel.minutes - p.late }) : "";
 
   // An edge is pulled with the pointer (a drag of the block itself is the browser's own).
@@ -133,8 +134,8 @@ function Block({ p, lane, axis, perMin, selected, held, tab, ops }: { p: Placed;
         data-cut-end={p.cutEnd || undefined}
         draggable={movable && !edge}
         aria-pressed={selected}
-        aria-label={`${v.customer_name}, ${v.work_order_number}, ${when}, ${v.status}${late ? `. ${late}` : ""}`}
-        title={`${v.customer_name} · ${v.work_order_number}\n${when} · ${v.status}${late ? `\n${late}` : ""}`}
+        aria-label={`${v.customer_name}, ${v.work_order_number}, ${when}, ${v.status}${late ? `. ${late}` : ""}${kit ? `. ${kit}` : ""}`}
+        title={`${v.customer_name} · ${v.work_order_number}\n${when} · ${v.status}${late ? `\n${late}` : ""}${kit ? `\n${kit}` : ""}`}
         style={{ left: from * perMin, width: Math.max(10, (to - from) * perMin), top: p.row * ROW + 4 }}
         onDragStart={dragStart}
         onDragEnd={() => ops.hold(null)}
@@ -148,6 +149,7 @@ function Block({ p, lane, axis, perMin, selected, held, tab, ops }: { p: Placed;
         <span className="fs-block-sub">
           {isolate(when)}
           {tag ? ` · ${tag}` : ""}
+          {kit ? ` · ${isolate(kit)}` : ""}
         </span>
         {movable && <span className="fs-grip fs-grip-end" onPointerDown={grip("end")} aria-hidden="true" />}
       </div>

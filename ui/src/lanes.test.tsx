@@ -86,3 +86,12 @@ describe("time off on a lane", () => {
     expect(html).toContain(">Leave<");
   });
 });
+
+describe("resources on a visit", () => {
+  it("a_visit_block_names_the_vehicles_and_tools_it_holds", () => {
+    const lanes = [lane("a", [visit("v1", "09:00", "10:00", { resources: [{ id: "r1", name: "Van 3" }, { id: "r2", name: "Pump" }] })])];
+    const axis = axisFor("2026-11-02", "UTC", lanes);
+    const html = renderToStaticMarkup(<Grid lanes={lanes} axis={axis} perHour={64} now={Date.parse(t("08:00"))} held={null} hover={null} selected={null} notices={{}} tabId={null} ops={ops} />);
+    expect(html).toContain("Van 3, Pump");
+  });
+});

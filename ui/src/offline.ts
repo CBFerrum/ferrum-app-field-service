@@ -107,6 +107,21 @@ export function keptRules<T>(store = storage()): T | null {
   return kept<T>(cacheName(offlineEnv(), "field-service", "rules"), store);
 }
 
+/** The price book's active tasks as last fetched, with when: a task can be added without a connection, at
+ *  that price until the server's replaces it. Kept under the same lease as the day's jobs. */
+export interface KeptPriceBook<T> {
+  at: string;
+  rows: T[];
+}
+
+export function keepPriceBook<T>(rows: T[], store = storage(), now = new Date()): boolean {
+  return keep(cacheName(offlineEnv(), "field-service", "price-book"), { at: now.toISOString(), rows } satisfies KeptPriceBook<T>, store);
+}
+
+export function keptPriceBook<T>(store = storage()): KeptPriceBook<T> | null {
+  return kept<KeptPriceBook<T>>(cacheName(offlineEnv(), "field-service", "price-book"), store);
+}
+
 // ───────────────────────────── changes, as what they do ─────────────────────────────
 
 export const TABLES = ["parts", "labour", "expenses", "tasks"] as const;

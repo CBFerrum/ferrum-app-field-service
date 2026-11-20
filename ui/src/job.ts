@@ -24,6 +24,8 @@ export interface TaskRow {
   task_name?: string | null;
   qty?: string | number | null;
   price?: string | null;
+  /** When the price shown was fetched, for a row added before the server set its price. */
+  price_at?: string | null;
   client_ref?: string | null;
 }
 

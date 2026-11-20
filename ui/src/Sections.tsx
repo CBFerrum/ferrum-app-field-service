@@ -9,6 +9,7 @@ import { Badge, Button, confirmDialog, Field, Icon } from "@ferrum/kit";
 import { type Doc, LinkInput } from "@ferrum/records";
 import { type CheckRow, elapsed, type ExpenseRow, hoursText, type LabourRow, type PartRow, progress, serialNote, serials, stopped, type TaskRow, toggled } from "./job";
 import { times } from "./decimal";
+import { keepPriceBook, keptPriceBook, unreachable } from "./offline";
 import type { Step, Waiting } from "./offline";
 import { MINUTE, clock, dayLabel, dayOf, fromWallInput } from "./time";
 import type { Outcome } from "./useWork";
@@ -492,16 +493,24 @@ interface PriceBookTask {
   price: string;
 }
 
-/** The price book's active tasks, kept with the day's jobs so a task can be added without a connection. */
+/** The price book's active tasks, kept with the day's jobs so a task can be added without a connection;
+ *  `at` is when the list was fetched, shown beside a price chosen from a kept list. */
 function usePriceBook(enabled: boolean) {
   return useQuery({
     queryKey: ["fs", "price-book"],
     enabled,
     staleTime: 10 * MINUTE,
-    queryFn: ({ signal }) =>
-      api
-        .get<{ rows: PriceBookTask[] }>("/api/v1/ServiceTask", { filters: JSON.stringify([["active", "=", true]]), fields: "task_name,price", sort: "task_name asc", limit: 500 }, signal)
-        .then((r) => r.rows),
+    queryFn: async ({ signal }): Promise<{ rows: PriceBookTask[]; at: string; kept: boolean }> => {
+      try {
+        const r = await api.get<{ rows: PriceBookTask[] }>("/api/v1/ServiceTask", { filters: JSON.stringify([["active", "=", true]]), fields: "task_name,price", sort: "task_name asc", limit: 500 }, signal);
+        keepPriceBook(r.rows);
+        return { rows: r.rows, at: new Date().toISOString(), kept: false };
+      } catch (e) {
+        const held = unreachable(e) ? keptPriceBook<PriceBookTask>() : null;
+        if (!held) throw e;
+        return { rows: held.rows, at: held.at, kept: true };
+      }
+    },
   });
 }
 
@@ -513,14 +522,14 @@ export function Tasks({ ctx }: { ctx: Ctx }) {
   const [qty, setQty] = useState("1");
   const [busy, setBusy] = useState(false);
   const book = usePriceBook(ctx.editable && adding);
-  const chosen = book.data?.find((x) => x.id === task);
+  const chosen = book.data?.rows.find((x) => x.id === task);
   const add = async (e: FormEvent) => {
     e.preventDefault();
     if (!chosen || !(Number(qty) > 0)) return;
     const fresh = { task: chosen.id, qty };
     setBusy(true);
     // Shown at once at the price book's price as last fetched; the server's replaces it once sent.
-    const out = await ctx.save({ tasks: [...ids(rows), fresh] }, { tasks: [...rows, { ...fresh, id: `new-${Date.now()}`, task_name: chosen.task_name, price: chosen.price }] });
+    const out = await ctx.save({ tasks: [...ids(rows), fresh] }, { tasks: [...rows, { ...fresh, id: `new-${Date.now()}`, task_name: chosen.task_name, price: chosen.price, price_at: book.data?.at }] });
     setBusy(false);
     if (out.ok) {
       setAdding(false);
@@ -547,7 +556,7 @@ export function Tasks({ ctx }: { ctx: Ctx }) {
                   <span className="faint">
                     {isolate(`${formatDecimal(r.qty ?? 0)} × ${formatDecimal(r.price ?? 0, 2)} = ${formatDecimal(times(r.qty, r.price), 2)}`)}
                   </span>
-                  {r.id.startsWith("new-") && <p className="faint">{tr("price as of {time}", { time: clock(Date.now(), ctx.zone) })}</p>}
+                  {r.id.startsWith("new-") && r.price_at && <p className="faint">{tr("price as of {time}", { time: clock(Date.parse(r.price_at), ctx.zone) })}</p>}
                 </div>
                 {ctx.editable && (
                   <button type="button" className="icon-btn" aria-label={tr("Remove {value}", { value: r.task_name ?? "" })} onClick={() => void remove(r)}>
@@ -567,7 +576,7 @@ export function Tasks({ ctx }: { ctx: Ctx }) {
             <Field label={tr("Task")} htmlFor="task-pick" required>
               <select id="task-pick" className="select" value={task} onChange={(e) => setTask(e.target.value)} disabled={!book.data}>
                 <option value="">{book.isError ? tr("The price book could not be loaded.") : book.data ? tr("Choose a task") : tr("Loading…")}</option>
-                {(book.data ?? []).map((x) => (
+                {(book.data?.rows ?? []).map((x) => (
                   <option key={x.id} value={x.id}>
                     {isolate(`${x.task_name} · ${formatDecimal(x.price, 2)}`)}
                   </option>
