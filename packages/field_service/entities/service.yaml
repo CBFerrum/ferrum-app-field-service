@@ -121,6 +121,7 @@
     - {name: batch_no, type: data, max_length: 140}
     - {name: warranty, type: check, in_list: true, description: "Replaced under warranty: invoiced at no charge"}
     - {name: cost, type: currency, read_only: true, no_copy: true, perm_group: costing, description: "Stock value issued on completion"}
+    - {name: stock_entry, type: link, to: StockEntry, read_only: true, hidden: true, no_copy: true, perm_group: costing, description: "ERP's stock entry that took this part out of stock"}
     - {name: client_ref, type: data, max_length: 64, hidden: true, no_copy: true, description: "The ref a phone added this row under, so that sent again it is not added twice"}
 
 - name: ServiceWorkOrderTask
@@ -249,6 +250,7 @@
     - {name: expense_total, type: currency, read_only: true, no_copy: true}
     - {name: stock_entry, type: link, to: StockEntry, read_only: true, no_copy: true}
     - {name: sales_invoice, type: link, to: SalesInvoice, read_only: true, no_copy: true, on_delete: set_null}
+    - {name: invoicings, type: int, read_only: true, hidden: true, no_copy: true, default: 0, description: "How many invoices this work order has had made: each is asked of ERP under its own key, so one that was deleted or cancelled can be made again"}
   form:
     - {label: Job, fields: [company, customer, customer_name, work_type, priority, description, reported_at, status]}
     - {label: Contact, collapsible: true, fields: [contact_name, contact_email, contact_phone]}

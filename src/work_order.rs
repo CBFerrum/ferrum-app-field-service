@@ -483,10 +483,16 @@ impl DocHook for WorkOrderHook {
     /// Reverses a completion: the parts go back to stock (the Material Issue is cancelled).
     async fn on_cancel(&self, hc: &mut HookCtx<'_>, doc: &Doc) -> Result<()> {
         let wo = id(doc, "id").ok_or_else(|| Error::internal("work order without id"))?;
-        if let Some(se) = id(doc, "stock_entry")
-            && int(&get(hc.kernel, hc.ctx, hc.tx, "StockEntry", se).await?, "docstatus") == 1
-        {
-            hc.kernel.cancel_tx(&elevated(hc.ctx), hc.tx, "StockEntry", se, None).await?;
+        // ponytail: ERP offers no operation that gives a stock issue back, so its entries are cancelled directly until it
+        // does (field-service-STATE.md, "need for ERP"); the entries are the ones ERP made for each part.
+        let mut entries: Vec<Uuid> = rows(doc, "parts").iter().filter_map(|r| id(r, "stock_entry")).collect();
+        entries.extend(id(doc, "stock_entry"));
+        entries.sort();
+        entries.dedup();
+        for se in entries {
+            if int(&get(hc.kernel, hc.ctx, hc.tx, "StockEntry", se).await?, "docstatus") == 1 {
+                hc.kernel.cancel_tx(&elevated(hc.ctx), hc.tx, "StockEntry", se, None).await?;
+            }
         }
         let mut v = Doc::new();
         v.insert("status".into(), json!("Cancelled"));
@@ -576,7 +582,7 @@ async fn check_stock(hc: &mut HookCtx<'_>, co: &Company, doc: &Doc) -> Result<Ve
             errors.push(FieldError::new("warehouse", "choose the warehouse the part comes from").in_row("parts", i));
             continue;
         };
-        let serials = ferrum_app_erp::stock::parse_serials(s(r, "serial_no"));
+        let serials = crate::erp::serials(s(r, "serial_no"));
         if b(&it, "has_serial_no") && Decimal::from(serials.len()) != d(r, "qty") {
             errors.push(
                 FieldError::new(
@@ -614,51 +620,35 @@ async fn check_stock(hc: &mut HookCtx<'_>, co: &Company, doc: &Doc) -> Result<Ve
     Ok(errors)
 }
 
-/// The parts of stock items leave stock on a submitted Material Issue (valued by the stock
-/// engine, offset to cost of goods sold); the issued value is written back to each part.
+/// The parts of stock items leave stock through ERP's `issue_stock` (valued and posted by ERP, offset to cost of goods
+/// sold), one call for each part row under a key made of the work order and the row, so completing again, or a retry
+/// after a lost answer, issues once; the value issued is written back to each part and ERP's stock entry is named on it.
 async fn issue_parts(hc: &mut HookCtx<'_>, doc: &Doc) -> Result<()> {
     let wo = id(doc, "id").ok_or_else(|| Error::internal("work order without id"))?;
     let co = company(hc.kernel, hc.ctx, hc.tx, id(doc, "company").ok_or_else(|| Error::field("company", "is required"))?).await?;
-    let mut lines = Vec::new();
-    let mut part_rows = Vec::new();
+    let sctx = sys(hc.ctx);
+    let mut total = Decimal::ZERO;
+    let mut first: Option<Uuid> = None;
     for r in rows(doc, "parts") {
         let Some(item) = id(&r, "item") else { continue };
         if !b(&get(hc.kernel, hc.ctx, hc.tx, "Item", item).await?, "is_stock_item") {
             continue;
         }
-        let mut line = json!({"item": item.to_string(), "qty": r.get("qty"), "source_warehouse": r.get("warehouse"),
-                              "serial_no": r.get("serial_no"), "batch_no": r.get("batch_no")});
-        if let Some(cogs) = co.account("cogs_account") {
-            line["expense_account"] = json!(cogs.to_string());
-        }
-        lines.push(line);
-        part_rows.push(id(&r, "id").ok_or_else(|| Error::internal("part without id"))?);
-    }
-    if lines.is_empty() {
-        return Ok(());
-    }
-    let mut input = Doc::new();
-    input.insert("company".into(), json!(co.id.to_string()));
-    input.insert("purpose".into(), json!("Material Issue"));
-    input.insert("posting_date".into(), json!(hc.ctx.today().to_string()));
-    input.insert("posting_time".into(), json!(hc.ctx.now_local().format("%H:%M:%S").to_string()));
-    input.insert("remarks".into(), json!(format!("Parts used on service work order {}", label(doc))));
-    input.insert("items".into(), Value::Array(lines));
-    // The technician needs no stock rights: the engine posts for them, in their name.
-    let ectx = elevated(hc.ctx);
-    let draft = hc.kernel.insert_tx(&ectx, hc.tx, "StockEntry", input).await?;
-    let se = id(&draft, "id").ok_or_else(|| Error::internal("stock entry without id"))?;
-    let posted = hc.kernel.submit_tx(&ectx, hc.tx, "StockEntry", se, None).await?;
-    let sctx = sys(hc.ctx);
-    let mut total = Decimal::ZERO;
-    for (part, line) in part_rows.iter().zip(rows(&posted, "items")) {
+        let part = id(&r, "id").ok_or_else(|| Error::internal("part without id"))?;
+        let warehouse = id(&r, "warehouse").ok_or_else(|| Error::field("warehouse", "choose the warehouse the part comes from"))?;
+        let qty = r.get("qty").cloned().unwrap_or(Value::Null);
+        let line = crate::erp::Line { item, qty: &qty, batch: s(&r, "batch_no"), serial: s(&r, "serial_no") };
+        let issued = crate::erp::issue_stock(hc.kernel, hc.ctx, hc.tx, co.id, warehouse, wo, &label(doc), part, line).await?;
         let mut v = Doc::new();
-        v.insert("cost".into(), money(d(&line, "amount")));
-        total += d(&line, "amount");
-        hc.kernel.set_child_values_tx(&sctx, hc.tx, "ServiceWorkOrder", "parts", *part, v).await?;
+        v.insert("cost".into(), money(issued.value));
+        v.insert("stock_entry".into(), json!(issued.entry.to_string()));
+        hc.kernel.set_child_values_tx(&sctx, hc.tx, "ServiceWorkOrder", "parts", part, v).await?;
+        total += issued.value;
+        first.get_or_insert(issued.entry);
     }
+    let Some(entry) = first else { return Ok(()) };
     let mut v = Doc::new();
-    v.insert("stock_entry".into(), json!(se.to_string()));
+    v.insert("stock_entry".into(), json!(entry.to_string()));
     v.insert("parts_cost".into(), money(total));
     hc.kernel.set_values_tx(&sctx, hc.tx, "ServiceWorkOrder", wo, v).await
 }

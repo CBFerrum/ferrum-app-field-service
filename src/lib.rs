@@ -17,6 +17,7 @@
 mod appointment;
 mod contract;
 mod dispatch;
+mod erp;
 mod invoice;
 mod logic;
 mod notify;

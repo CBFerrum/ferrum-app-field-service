@@ -30,7 +30,7 @@ pub async fn lines(k: &Kernel, ctx: &Ctx, tx: &mut Tx, wo: &Doc, settings: &Sett
     for r in rows(wo, "parts") {
         let free = b(&r, "warranty") || b(wo, "parts_covered");
         let mut desc = s(&r, "item_name").unwrap_or_default().to_string();
-        let serials = ferrum_app_erp::stock::parse_serials(s(&r, "serial_no"));
+        let serials = crate::erp::serials(s(&r, "serial_no"));
         if !serials.is_empty() {
             desc.push_str(&format!(" (serial {})", serials.join(", ")));
         }
@@ -100,28 +100,56 @@ pub async fn lines(k: &Kernel, ctx: &Ctx, tx: &mut Tx, wo: &Doc, settings: &Sett
     Ok(out)
 }
 
-/// Creates the draft invoice with engine rights (line prices are engine-set fields) and links the
-/// work order to it.
+/// ERP's draft invoice for the work order (`erp.rs`, `draft_invoice`: once per work order and attempt, in this
+/// transaction), its lines priced here where the job fixed the price and by ERP's selling engine where it did not, and
+/// the work order linked to it. A line free by warranty or cover is invoiced at no charge, its description saying why.
 pub async fn insert(hc: &mut HookCtx<'_>, wo: &Doc, lines: Vec<Value>) -> Result<Doc> {
     let wo_id = id(wo, "id").ok_or_else(|| Error::internal("work order without id"))?;
     let co = company(hc.kernel, hc.ctx, hc.tx, id(wo, "company").ok_or_else(|| Error::field("company", "is required"))?).await?;
-    let mut input = Doc::new();
-    input.insert("company".into(), json!(co.id.to_string()));
-    input.insert("customer".into(), wo.get("customer").cloned().unwrap_or(Value::Null));
-    // Bill rates and expenses are kept in the company currency.
-    input.insert("currency".into(), json!(co.currency_id.to_string()));
-    input.insert("items".into(), Value::Array(lines));
-    let mut remarks = format!("Service work order {}", label(wo));
-    if let Some(serial) = s(wo, "serial_no") {
-        remarks.push_str(&format!(", serial {serial}"));
+    let customer = wo.get("customer").cloned().unwrap_or(Value::Null);
+    let discount = |l: &Value| l.get("discount_percent").map(crate::erp::decimal).unwrap_or_default();
+    // What the job fixed (a price-book task, a bill rate, an expense, a call-out) or covers (free); the rest is ERP's to price.
+    let mut rates: Vec<Option<Decimal>> = lines
+        .iter()
+        .map(|l| match (l.get("price_list_rate"), discount(l) >= Decimal::ONE_HUNDRED) {
+            (_, true) => Some(Decimal::ZERO),
+            (Some(rate), false) => Some(crate::erp::decimal(rate)),
+            (None, false) => None,
+        })
+        .collect();
+    let unpriced: Vec<usize> = (0..lines.len()).filter(|i| rates[*i].is_none()).collect();
+    let asked: Vec<Value> = unpriced.iter().map(|i| json!({"item": lines[*i].get("item"), "qty": lines[*i].get("qty")})).collect();
+    // A query reads as its caller; a technician completing a job invoiced automatically reads no prices, so it asks as the engine does.
+    let answered = crate::erp::price(hc.kernel, &elevated(hc.ctx), hc.tx, co.id, &customer, &asked).await?;
+    for (i, rate) in unpriced.iter().zip(answered) {
+        rates[*i] = Some(rate);
     }
-    input.insert("remarks".into(), json!(remarks));
-    let inv = hc.kernel.insert_tx(&elevated(hc.ctx), hc.tx, "SalesInvoice", input).await?;
+    let drafted: Vec<Value> = lines
+        .iter()
+        .zip(rates)
+        .map(|(l, rate)| {
+            let rate = rate.unwrap_or_default() * (Decimal::ONE_HUNDRED - discount(l)) / Decimal::ONE_HUNDRED;
+            let mut line = json!({"description": l.get("description").and_then(Value::as_str).unwrap_or("Service"), "qty": l.get("qty"),
+                                  "rate": money(rate.round_dp(co.precision))});
+            if let Some(item) = l.get("item").filter(|v| !v.is_null()) {
+                line["item"] = item.clone();
+            }
+            line
+        })
+        .collect();
+    // Each invoicing is asked under its own key: one that was deleted or cancelled is made again, never answered with the dead one.
+    let attempt = wo.get("invoicings").and_then(Value::as_i64).unwrap_or(0) + 1;
+    let mut text = format!("Service work order {}", label(wo));
+    if let Some(serial) = s(wo, "serial_no") {
+        text.push_str(&format!(", serial {serial}"));
+    }
+    let inv = crate::erp::draft_invoice(hc.kernel, hc.ctx, hc.tx, co.id, &customer, co.currency_id, wo_id, &text, attempt, drafted).await?;
     let mut v = Doc::new();
-    v.insert("sales_invoice".into(), inv.get("id").cloned().unwrap_or(Value::Null));
+    v.insert("sales_invoice".into(), json!(inv.to_string()));
     v.insert("status".into(), json!("Invoiced"));
+    v.insert("invoicings".into(), json!(attempt));
     hc.kernel.set_values_tx(&sys(hc.ctx), hc.tx, "ServiceWorkOrder", wo_id, v).await?;
-    Ok(inv)
+    get(hc.kernel, &sys(hc.ctx), hc.tx, "SalesInvoice", inv).await
 }
 
 /// `create_invoice`: the user must be allowed to create sales invoices. The work order's row is

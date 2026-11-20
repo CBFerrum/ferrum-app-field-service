@@ -3,6 +3,12 @@ version: 0.2.1
 label: Field Service
 description: "Field service: service requests, work orders, technician scheduling and dispatch, parts and time, checklists, signatures and invoicing"
 depends: [core, selling, inventory, accounting]
+# ERP's operations this app calls through the platform's gate (src/erp.rs): taking parts out of stock, drafting the
+# invoice and pricing its lines. The versions are the ones ERP offers them at.
+uses:
+  - {capability: inventory.company.issue_stock, version: ">=0.1.1, <0.4"}
+  - {capability: selling.company.draft_invoice, version: ">=0.2.3, <0.5"}
+  - {capability: selling.company.price_document, version: "^0.2"}
 
 modules:
   - name: field_service
