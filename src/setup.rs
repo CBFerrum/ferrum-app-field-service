@@ -134,7 +134,7 @@ fn check_hours(doc: &Doc, table: &str, errors: &mut Vec<FieldError>) {
 /// The business calendar `doc` names in `sla_calendar`; a field error when there is none of that name.
 pub(crate) async fn named_calendar(hc: &mut HookCtx<'_>, doc: &Doc, errors: &mut Vec<FieldError>) -> Result<Option<Calendar>> {
     let Some(name) = s(doc, "sla_calendar").map(str::trim).filter(|n| !n.is_empty()) else { return Ok(None) };
-    let cal = ferrum_kernel::load_calendar(&mut **hc.tx, hc.ctx.tenant, name).await?;
+    let cal = ferrum_kernel::load_calendar(hc.tx, hc.ctx.tenant, name).await?;
     if cal.is_none() {
         errors.push(FieldError::new("sla_calendar", "there is no calendar of this name: make it under Admin, Calendars"));
     }

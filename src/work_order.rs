@@ -70,7 +70,7 @@ fn calendar_name(settings: &Settings, contract: Option<&Doc>) -> Option<String> 
 /// The calendar a work order's deadlines count on, when one is named and still exists.
 pub async fn calendar_of(tx: &mut Tx, tenant: Uuid, settings: &Settings, contract: Option<&Doc>) -> Result<Option<Calendar>> {
     match calendar_name(settings, contract) {
-        Some(name) => ferrum_kernel::load_calendar(&mut **tx, tenant, &name).await,
+        Some(name) => ferrum_kernel::load_calendar(tx, tenant, &name).await,
         None => Ok(None),
     }
 }
@@ -889,7 +889,7 @@ pub async fn refresh_slas(k: &Kernel, ctx: &Ctx) -> Result<usize> {
             let cal = match calendar_name(&settings, contract.as_ref()) {
                 Some(name) => {
                     if !calendars.contains_key(&name) {
-                        let loaded = ferrum_kernel::load_calendar(&mut *tx, ctx.tenant, &name).await?;
+                        let loaded = ferrum_kernel::load_calendar(&mut tx, ctx.tenant, &name).await?;
                         calendars.insert(name.clone(), loaded);
                     }
                     calendars.get(&name).cloned().flatten()

@@ -93,7 +93,7 @@ fn not_enough_stock_is_refused_and_leaves_the_job_open() {
     });
 }
 
-fn invoices_of(job: &Value) -> Option<Uuid> {
+fn invoices_of(job: &ferrum_kernel::Doc) -> Option<Uuid> {
     job.get("sales_invoice").filter(|v| !v.is_null()).map(uid)
 }
 
