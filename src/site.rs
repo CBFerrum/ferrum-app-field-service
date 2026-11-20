@@ -30,10 +30,12 @@ impl Site for FieldServiceSite {
     async fn handle(&self, k: &Kernel, req: SiteRequest) -> Result<SiteResponse> {
         let path: Vec<String> = req.path.split('/').filter(|p| !p.is_empty()).map(str::to_string).collect();
         let segs: Vec<&str> = path.iter().map(String::as_str).collect();
-        let mut resp = match (&req.user, req.method.as_str(), segs.as_slice()) {
+        // A signed-in customer (a session on the site host) is served as anyone is: the form's route does not look at who
+        // asks, the link and the form are the right.
+        let viewer = if segs.as_slice() == ["requests"] { None } else { req.user.as_ref() };
+        let mut resp = match (viewer, req.method.as_str(), segs.as_slice()) {
             (Some(ctx), "GET", ["dispatch"]) => SiteResponse::json(200, &dispatch::board(k, ctx, &req.query).await?),
-            // A signed-in customer (a session on the site host) is served as anyone is: the link and the form are the right.
-            (_, "POST", ["requests"]) => public_request(k, &req).await?,
+            (None, "POST", ["requests"]) => public_request(k, &req).await?,
             (_, "GET", ["track", token]) => track(k, &req, token).await?,
             _ => return Err(Error::NotFound("page".into())),
         };
