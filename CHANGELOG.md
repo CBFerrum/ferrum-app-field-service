@@ -18,7 +18,7 @@ Needs a platform with portal roles that every customer holds (Ferrum main after 
 
 **Stock and invoices through ERP's operations.** Parts leave stock through ERP's `issue_stock` and the invoice is ERP's `draft_invoice` (lines it cannot price here are priced by `price_document`), each called through the platform's gate in the work order's own transaction, under a key made of the work order (and the part, or the invoicing), so each happens once. The app no longer compiles against ERP; where ERP lacks an operation the feature says which one is missing and does nothing. Needs an ERP that offers the two operations (the app's `requires` is raised when ERP releases them). A work order keeps ERP's stock entry on each part and counts its invoicings, so one whose invoice was deleted or cancelled can be invoiced again.
 
-**Erasure reaches more.** A customer's site address and location (on requests, work orders and the installed base), a request's source address and a technician's home location are declared for a personal-data request.
+**Erasure reaches more.** A customer's site address (on requests, work orders and the installed base), a request's source address and the name on a signed-off job are declared for a personal-data request. Coordinates are decimals, which the platform cannot erase yet: they stay until it can.
 
 ## 0.6.4
 

@@ -4,7 +4,6 @@
 
 mod common;
 use common::*;
-use ferrum_kernel::Ctx;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -143,7 +142,7 @@ fn a_customers_contact_and_site_location_are_erased_on_request() {
         let job = shop.get("ServiceWorkOrder", wo).await;
         let request = shop.get("ServiceRequest", uid(&req)).await;
         for (what, doc) in [("work order", &job), ("request", &request)] {
-            for field in ["contact_name", "contact_email", "contact_phone", "site_address", "latitude", "longitude"] {
+            for field in ["contact_name", "contact_email", "contact_phone", "site_address"] {
                 assert!(doc.get(field).is_none_or(|v| v.is_null() || v.as_str() == Some("")), "{what}: {field} is erased: {doc:?}");
             }
         }
