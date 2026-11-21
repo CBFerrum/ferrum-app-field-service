@@ -68,9 +68,8 @@ fn parts_leave_stock_through_erp_once() {
 }
 
 /// What a technician did before ERP's operations: completing the job is the right, whatever stock rights they hold.
-/// ERP's `issue_stock` acts as the person (their own rights to make and submit a stock entry), so it refuses Alice.
+/// ERP's `issue_stock` acts under this app's granted use (the engine's rights, the person recorded), so Alice is not refused.
 #[test]
-#[ignore = "waits for ERP's issue_stock to act under the app's use (a technician holds no stock rights): see field-service-STATE.md"]
 fn a_technician_completes_a_job_with_stock_parts() {
     run(async {
         let shop = Shop::open("eo0").await;
