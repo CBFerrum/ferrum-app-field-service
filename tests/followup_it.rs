@@ -111,7 +111,8 @@ fn a_follow_up_sent_twice_under_one_key_is_one() {
         let job = done_job(&shop, 9).await;
         let send = || shop.invoke(&shop.dispatcher, ID, json!({"id": job, "params": follow("Once")}), Some("f1"));
         let (first, second) = (send().await.expect("made"), send().await.expect("the same answer"));
-        assert!(!first.repeated && second.repeated && first.result == second.result, "{first:?} then {second:?}");
+        // A repeat answers the follow-up the first made (the gate gives the record back, the first answer gave its id).
+        assert!(!first.repeated && second.repeated && first.result["id"] == second.result["id"], "{first:?} then {second:?}");
         let made = shop.list(&shop.dispatcher, "ServiceWorkOrder", json!({"parent_work_order": job.to_string()})).await;
         assert_eq!(made.len(), 1);
     });

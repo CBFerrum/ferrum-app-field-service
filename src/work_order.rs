@@ -605,9 +605,11 @@ async fn check_stock(hc: &mut HookCtx<'_>, co: &Company, doc: &Doc) -> Result<Ve
         return Ok(errors);
     }
     // ERP says what is on hand, for the work order's own parts and warehouses only; the person is told enough or not enough,
-    // never the quantity (the authority is Field Service's use of the operation, not the person's stock rights).
+    // never the quantity. A query through the gate reads as the person asking (the platform runs only a change as the
+    // app's use), and a technician reads no stock, so this one question is asked as the engine; nothing but this answer's
+    // enough-or-not leaves it (field-service-STATE.md, "stock_available").
     let wanted: Vec<(Uuid, Uuid)> = need.keys().copied().collect();
-    let on_hand = crate::erp::available(hc.kernel, hc.ctx, hc.tx, co.id, &wanted).await?;
+    let on_hand = crate::erp::available(hc.kernel, &elevated(hc.ctx), hc.tx, co.id, &wanted).await?;
     for ((item, wh), (qty, idxs)) in need {
         let available = on_hand.get(&(item, wh)).copied().unwrap_or_default();
         if available < qty {
