@@ -87,6 +87,8 @@ pub(crate) async fn issue_stock(
         row["serial"] = json!(s);
     }
     let params = json!({
+        // A job's parts are consumed in doing the work: charged to the company's cost of goods sold (never an account chosen here).
+        "charge_to": "cogs_account",
         "warehouse": warehouse.to_string(),
         "posting_date": ctx.today().to_string(),
         "reference": {"entity": "ServiceWorkOrder", "id": work_order.to_string(), "label": label},
