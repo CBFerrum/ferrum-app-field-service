@@ -280,7 +280,7 @@ async fn scenario() {
     }
     // As the server registers it, with its own vault handle; the test keeps one too, to sign a link as the app does.
     let mut links = None;
-    hooks.app("field-service", &["field_service"], |h| {
+    hooks.app("field-service", &["field_service".to_string()], |h| {
         ferrum_app_field_service::register(h);
         links = Some(h.vault());
     });
