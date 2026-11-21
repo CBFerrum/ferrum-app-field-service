@@ -108,6 +108,6 @@ roles:
       - {entity: ServiceRequest, read: true, create: true, via: contact_email, hide: [source_ip, helpdesk_ticket, rejection_reason]}
       - {entity: ServiceWorkOrder, read: true, via: contact_email, read_groups: [planning],
          hide: [work_notes, required_skills, checklist_template, crew, checklist, parts, labour, expenses, tasks, holds, service_contract, contract_due_date, under_warranty,
-                parts_covered, labour_covered, labour_hours, billable_hours, stock_entry, response_hours, resolution_hours, response_due, resolution_due, response_breached,
+                parts_covered, labour_covered, labour_hours, billable_hours, expense_total, stock_entry, response_hours, resolution_hours, response_due, resolution_due, response_breached,
                 resolution_breached, sla_start, sla_status, sla_calendar, on_hold, latitude, longitude, territory, first_time_fix, customer_signature]}
       - {entity: ServiceAppointment, read: true, via: work_order.contact_email, hide: [technicians, resources, notes, travel_started_at]}

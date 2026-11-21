@@ -143,7 +143,8 @@ pub async fn insert(hc: &mut HookCtx<'_>, wo: &Doc, lines: Vec<Value>) -> Result
     if let Some(serial) = s(wo, "serial_no") {
         text.push_str(&format!(", serial {serial}"));
     }
-    let inv = crate::erp::draft_invoice(hc.kernel, hc.ctx, hc.tx, co.id, &customer, co.currency_id, wo_id, &text, attempt, drafted).await?;
+    // The right to invoice was asked for where a person asks (`create`); an invoice made on completion is the settings'.
+    let inv = crate::erp::draft_invoice(hc.kernel, &elevated(hc.ctx), hc.tx, co.id, &customer, co.currency_id, wo_id, &text, attempt, drafted).await?;
     let mut v = Doc::new();
     v.insert("sales_invoice".into(), json!(inv.to_string()));
     v.insert("status".into(), json!("Invoiced"));

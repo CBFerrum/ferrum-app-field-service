@@ -113,6 +113,9 @@ pub(crate) async fn available(
     company: Uuid,
     wanted: &[(Uuid, Uuid)],
 ) -> Result<std::collections::HashMap<(Uuid, Uuid), Decimal>> {
+    if wanted.is_empty() {
+        return Ok(Default::default());
+    }
     let lines: Vec<Value> = wanted.iter().map(|(i, w)| json!({"item": i.to_string(), "warehouse": w.to_string()})).collect();
     let done = call(k, ctx, tx, STOCK_AVAILABLE, company, json!({"lines": lines}), None, "checking stock").await?;
     let id = |l: &Value, key: &str| l.get(key).and_then(Value::as_str).and_then(|v| v.parse::<Uuid>().ok());

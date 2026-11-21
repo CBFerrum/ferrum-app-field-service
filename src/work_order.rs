@@ -491,7 +491,8 @@ impl DocHook for WorkOrderHook {
         if !entries.is_empty() {
             let co = company(hc.kernel, hc.ctx, hc.tx, id(doc, "company").ok_or_else(|| Error::field("company", "is required"))?).await?;
             for se in entries {
-                crate::erp::cancel_issue(hc.kernel, hc.ctx, hc.tx, co.id, wo, se).await?;
+                // Cancelling the work order is the right; a manager needs no stock rights to give its parts back.
+                crate::erp::cancel_issue(hc.kernel, &elevated(hc.ctx), hc.tx, co.id, wo, se).await?;
             }
         }
         let mut v = Doc::new();
@@ -635,7 +636,8 @@ async fn issue_parts(hc: &mut HookCtx<'_>, doc: &Doc) -> Result<()> {
         let warehouse = id(&r, "warehouse").ok_or_else(|| Error::field("warehouse", "choose the warehouse the part comes from"))?;
         let qty = r.get("qty").cloned().unwrap_or(Value::Null);
         let line = crate::erp::Line { item, qty: &qty, batch: s(&r, "batch_no"), serial: s(&r, "serial_no") };
-        let issued = crate::erp::issue_stock(hc.kernel, hc.ctx, hc.tx, co.id, warehouse, wo, &label(doc), part, line).await?;
+        // The technician needs no stock rights: completing the job is the right, and ERP posts it in their name.
+        let issued = crate::erp::issue_stock(hc.kernel, &elevated(hc.ctx), hc.tx, co.id, warehouse, wo, &label(doc), part, line).await?;
         let mut v = Doc::new();
         v.insert("cost".into(), money(issued.value));
         v.insert("stock_entry".into(), json!(issued.entry.to_string()));

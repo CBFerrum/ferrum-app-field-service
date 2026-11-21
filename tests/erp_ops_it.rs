@@ -6,7 +6,7 @@
 mod common;
 use common::*;
 use rust_decimal::Decimal;
-use serde_json::{Value, json};
+use serde_json::json;
 use uuid::Uuid;
 
 /// A stock item with `qty` of it on hand at a warehouse of the shop's company, at a cost of 8 each.
