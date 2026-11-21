@@ -227,6 +227,10 @@ through ERP.
   maintenance plan (frequency in days, weeks, months or years, repeat every, first due date, lead days), work type,
   priority, checklist, planned duration, response and resolution targets, whether it covers parts and labour,
   value and terms. States: Draft, Active, Expired, Cancelled.
+- **Planned visits made once.** Within the lead time (7 days by default), upkeep creates one work order per planned
+  visit, up to 50 per run when catching up. Month ends do not drift (31 Jan, 28 Feb, 31 Mar). The contract row is locked and a
+  unique index backs it up.
+- **Expiry.** Active contracts whose end date passed expire. Cancelling stops the plan; work orders made stay.
 - **Technician Time Off.** Leave, sickness, training, vehicle service or other, as a dated block (at most a year): no visit is
   booked into it and no block is put over a booked visit, whichever comes second, under the same lock as the booking.
   Dispatch ranks the technician as unavailable and says why; a technician sees only their own.
@@ -245,10 +249,6 @@ through ERP.
   order and part or invoicing); there is no Rust dependency on ERP.
 - **The customer portal role** `Service Customer` is held by every customer: their own requests, work orders and visits
   (matched by their address), without costs, internal notes, crew, checklist, parts or service levels.
-- **Planned visits made once.** Within the lead time (7 days by default), upkeep creates one work order per planned
-  visit, up to 50 per run when catching up. Month ends do not drift (31 Jan, 28 Feb, 31 Mar). The contract row is locked and a
-  unique index backs it up.
-- **Expiry.** Active contracts whose end date passed expire. Cancelling stops the plan; work orders made stay.
 
 ### 🧾 Parts, stock and invoicing
 
