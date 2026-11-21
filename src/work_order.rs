@@ -612,8 +612,7 @@ async fn check_stock(hc: &mut HookCtx<'_>, co: &Company, doc: &Doc) -> Result<Ve
         let available = on_hand.get(&(item, wh)).copied().unwrap_or_default();
         if available < qty {
             let w = get(hc.kernel, hc.ctx, hc.tx, "Warehouse", wh).await?;
-            let msg =
-                format!("not enough stock in {}: {} needed", s(&w, "warehouse_name").unwrap_or_default(), qty.normalize());
+            let msg = format!("not enough stock in {}: {} needed", s(&w, "warehouse_name").unwrap_or_default(), qty.normalize());
             errors.extend(idxs.into_iter().map(|i| FieldError::new("qty", msg.clone()).in_row("parts", i)));
         }
     }
