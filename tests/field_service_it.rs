@@ -280,10 +280,12 @@ async fn scenario() {
     }
     // As the server registers it, with its own vault handle; the test keeps one too, to sign a link as the app does.
     let mut links = None;
-    hooks.app("field-service", &["field_service".to_string()], |h| {
+    hooks.app("field-service", &[], |h| {
         ferrum_app_field_service::register(h);
         links = Some(h.vault());
     });
+    // The packages the app owns: what its `uses` of ERP's operations are judged by.
+    hooks.own("field-service", &["field_service".to_string()]);
     let links = links.expect("Field Service's handle");
     for source in ferrum_app_field_service::reports() {
         ferrum_domain::reports::add_source(source);

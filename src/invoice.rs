@@ -108,15 +108,9 @@ pub async fn insert(hc: &mut HookCtx<'_>, wo: &Doc, lines: Vec<Value>) -> Result
     let co = company(hc.kernel, hc.ctx, hc.tx, id(wo, "company").ok_or_else(|| Error::field("company", "is required"))?).await?;
     let customer = wo.get("customer").cloned().unwrap_or(Value::Null);
     let discount = |l: &Value| l.get("discount_percent").map(crate::erp::decimal).unwrap_or_default();
-    // What the job fixed (a price-book task, a bill rate, an expense, a call-out) or covers (free); the rest is ERP's to price.
-    let mut rates: Vec<Option<Decimal>> = lines
-        .iter()
-        .map(|l| match (l.get("price_list_rate"), discount(l) >= Decimal::ONE_HUNDRED) {
-            (_, true) => Some(Decimal::ZERO),
-            (Some(rate), false) => Some(crate::erp::decimal(rate)),
-            (None, false) => None,
-        })
-        .collect();
+    // What the job fixed (a price-book task, a bill rate, an expense, a call-out) is the line's rate; the rest is ERP's to
+    // price. A line free by warranty or cover keeps its rate and carries its discount, so the invoice shows what was free.
+    let mut rates: Vec<Option<Decimal>> = lines.iter().map(|l| l.get("price_list_rate").map(crate::erp::decimal)).collect();
     let unpriced: Vec<usize> = (0..lines.len()).filter(|i| rates[*i].is_none()).collect();
     let asked: Vec<Value> = unpriced.iter().map(|i| json!({"item": lines[*i].get("item"), "qty": lines[*i].get("qty")})).collect();
     // A query reads as its caller; a technician completing a job invoiced automatically reads no prices, so it asks as the engine does.
@@ -128,9 +122,11 @@ pub async fn insert(hc: &mut HookCtx<'_>, wo: &Doc, lines: Vec<Value>) -> Result
         .iter()
         .zip(rates)
         .map(|(l, rate)| {
-            let rate = rate.unwrap_or_default() * (Decimal::ONE_HUNDRED - discount(l)) / Decimal::ONE_HUNDRED;
             let mut line = json!({"description": l.get("description").and_then(Value::as_str).unwrap_or("Service"), "qty": l.get("qty"),
-                                  "rate": money(rate.round_dp(co.precision))});
+                                  "rate": money(rate.unwrap_or_default().round_dp(co.precision))});
+            if discount(l) > Decimal::ZERO {
+                line["discount_percent"] = money(discount(l));
+            }
             if let Some(item) = l.get("item").filter(|v| !v.is_null()) {
                 line["item"] = item.clone();
             }
