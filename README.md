@@ -227,6 +227,24 @@ through ERP.
   maintenance plan (frequency in days, weeks, months or years, repeat every, first due date, lead days), work type,
   priority, checklist, planned duration, response and resolution targets, whether it covers parts and labour,
   value and terms. States: Draft, Active, Expired, Cancelled.
+- **Technician Time Off.** Leave, sickness, training, vehicle service or other, as a dated block (at most a year): no visit is
+  booked into it and no block is put over a booked visit, whichever comes second, under the same lock as the booking.
+  Dispatch ranks the technician as unavailable and says why; a technician sees only their own.
+- **Service Resource.** A vehicle, tool or other thing a visit needs. A resource is never on two active visits at the same
+  minute: the database refuses it as it does for technicians. A visit names its resources when it is planned.
+- **Service Task** (the price book). A flat-rate task with a price and an item. A job lists the tasks done, each at the
+  price it had when it was added; each is one invoice line. A call-out charge (item and amount in the settings) is
+  invoiced once per visit that reached the site.
+- **Holds and service levels.** A dispatcher puts a job on hold (waiting for the customer, for parts, other) and resumes it;
+  the response and resolution clocks stop between and count only the open hours of the named working calendar. The job's
+  creator is told when it turns At Risk, by an automation the workspace can reword or switch off.
+- **Follow-up work orders.** The crew or a dispatcher raises one from a job that is on site, completed or invoiced; it names
+  the job it follows, carries its customer, site, equipment and skills, and waits as New.
+- **Stock and invoices through ERP.** Parts leave stock through ERP's `issue_stock` and the invoice is ERP's
+  `draft_invoice` (`uses` in the package, called with the platform's gate in the work order's transaction, once per work
+  order and part or invoicing); there is no Rust dependency on ERP.
+- **The customer portal role** `Service Customer` is held by every customer: their own requests, work orders and visits
+  (matched by their address), without costs, internal notes, crew, checklist, parts or service levels.
 - **Planned visits made once.** Within the lead time (7 days by default), upkeep creates one work order per planned
   visit, up to 50 per run when catching up. Month ends do not drift (31 Jan, 28 Feb, 31 Mar). The contract row is locked and a
   unique index backs it up.
@@ -467,6 +485,7 @@ Compared with Salesforce Field Service, ServiceTitan, Microsoft Dynamics 365 Fie
 - [ ] Online booking where the customer picks an open slot.
 
 **Jobs**
+- [ ] Further statuses such as Awaiting Parts and Needs Quote.
 - [ ] Inspection forms with readings, pass or fail, required photos and conditional questions.
 - [ ] Parts reserved and picked before the visit, and van replenishment from minimum and maximum levels.
 - [ ] Travel time and clock-in recorded as labour for timesheets.
