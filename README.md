@@ -381,7 +381,7 @@ Compared with Salesforce Field Service, ServiceTitan, Microsoft Dynamics 365 Fie
 | Live technician location and ETA | ❌ | ✅ | ✅ | 🟡 | ✅ | ❌ |
 | Works offline on a phone | ✅ | ✅ | 🟡 | ✅ | 🟡 | 🟡 |
 | Native mobile app | ❌¹ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| SLA targets with breach flags | 🟡² | ✅ | ❌ | ✅ | ❌ | ❌ |
+| SLA targets with breach flags | ✅² | ✅ | ❌ | ✅ | ❌ | ❌ |
 | Service contracts with recurring maintenance visits | ✅ | ✅ | ✅ | ✅ | 🟡 | 🟡 |
 | Installed base with warranty | ✅ | ✅ | ✅ | ✅ | ❌ | 🟡 |
 | Parts from van stock with serial and batch checks | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ |
@@ -390,9 +390,9 @@ Compared with Salesforce Field Service, ServiceTitan, Microsoft Dynamics 365 Fie
 | Take payment on site | ❌ | 🟡 | ✅ | 🟡 | ✅ | 🟡 |
 | Invoice from completed work | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Inspection forms with readings and conditional questions | 🟡⁴ | ✅ | ✅ | ✅ | 🟡 | ✅ |
-| Technician time off, shifts and blocked time | 🟡⁵ | ✅ | ✅ | ✅ | 🟡 | ✅ |
-| Follow-up and child work orders | ❌ | ✅ | 🟡 | ✅ | 🟡 | 🟡 |
-| Vehicles and tools as bookable resources | ❌ | ✅ | 🟡 | ✅ | ❌ | 🟡 |
+| Technician time off, shifts and blocked time | ✅⁵ | ✅ | ✅ | ✅ | 🟡 | ✅ |
+| Follow-up and child work orders | ✅ | ✅ | 🟡 | ✅ | 🟡 | 🟡 |
+| Vehicles and tools as bookable resources | ✅ | ✅ | 🟡 | ✅ | ❌ | 🟡 |
 | Customer reminders and SMS | 🟡⁶ | ✅ | ✅ | ✅ | ✅ | 🟡 |
 | Customer portal | 🟡⁷ | ✅ | ✅ | 🟡 | ✅ | ✅ |
 | Online booking from open slots | ❌ | ✅ | ✅ | 🟡 | ✅ | 🟡 |
@@ -403,12 +403,12 @@ Compared with Salesforce Field Service, ServiceTitan, Microsoft Dynamics 365 Fie
 | Open source | ✅ | ❌ | ❌ | ❌ | ❌ | 🟡⁸ |
 
 ¹ An installable web app that works offline, not an app-store app.
-² Deadlines run in calendar hours, not in the contract's working hours; a quarter-left rule marks At Risk.
-³ Prices come from ERP's price lists and pricing rules. There are no flat-rate tasks, trip or minimum charges.
+² Response and resolution times count the open hours of a named working calendar (the workspace's or the contract's); a job on hold stops the clock; a quarter-left rule marks At Risk and tells the job's creator.
+³ Flat-rate tasks from a price book (the price each had when added) and a call-out charge per visit; other lines come from ERP's price lists and pricing rules. No minimum charge, after-hours rate or membership yet.
 ⁴ Checklist tasks with required and done flags; no readings, pass or fail, photo-per-item or conditional questions.
-⁵ Weekly working hours per technician in their own time zone; no leave, blocked time or non-job appointments.
+⁵ Leave, sickness, training and vehicle service as dated blocks no visit can be booked into; weekly working hours in the technician's own time zone. HR's approved leave and outside calendars are not read.
 ⁶ Email for the visit window and on-the-way notice; no reminder before the visit, no SMS.
-⁷ A signed tracking link per request; no portal with visits, quotes and invoices.
+⁷ A signed tracking link per request, and a portal role every customer holds: their own requests, work orders and visits. No quotes, booking or payment there (invoices are ERP's portal page).
 ⁸ Odoo's Community edition is open source; Field Service is part of its Enterprise edition.
 
 ### 🏆 Where Field Service stands out
@@ -456,8 +456,6 @@ Compared with Salesforce Field Service, ServiceTitan, Microsoft Dynamics 365 Fie
 - [ ] **Quotes and estimates**, with online approval by the customer.
 - [ ] **Take payment on site** (card, pay link or deposit) through a payment provider.
 - [ ] **Job types** with default duration, skills, checklist, priority and price.
-- [ ] **Service levels in working hours** from the platform's calendars and targets.
-- [ ] **Technician time off** and blocked time.
 - [ ] **Reminders before the visit** and an SMS channel.
 - [ ] **Map of jobs and technicians**, with road travel time.
 
@@ -467,11 +465,8 @@ Compared with Salesforce Field Service, ServiceTitan, Microsoft Dynamics 365 Fie
 - [ ] Auto-scheduling and route optimisation for a whole day.
 - [ ] Live technician location, arrival by geofence and an ETA on the tracking page.
 - [ ] Online booking where the customer picks an open slot.
-- [ ] Vehicles, tools and rooms as bookable resources.
 
 **Jobs**
-- [ ] Follow-up and child work orders for multi-step jobs.
-- [ ] Statuses such as On Hold, Awaiting Parts and Needs Quote.
 - [ ] Inspection forms with readings, pass or fail, required photos and conditional questions.
 - [ ] Parts reserved and picked before the visit, and van replenishment from minimum and maximum levels.
 - [ ] Travel time and clock-in recorded as labour for timesheets.
@@ -483,7 +478,7 @@ Compared with Salesforce Field Service, ServiceTitan, Microsoft Dynamics 365 Fie
 - [ ] The job report or invoice sent from the phone as a printed form.
 
 **Money and contracts**
-- [ ] Price book with flat-rate tasks, trip charge, minimum charge and markup tiers.
+- [ ] Minimum charge, after-hours rates and markup tiers on the price book (they need ERP to price a set of lines).
 - [ ] Contract renewals, recurring billing and seasonal plans.
 - [ ] Job profitability and revenue per technician reports.
 
