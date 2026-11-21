@@ -11,7 +11,7 @@ use async_trait::async_trait;
 use chrono::{Duration, Utc};
 use ferrum_domain::util::{Company, b, company, d, elevated, get, id, money, round, rows, s, set, sys};
 use ferrum_kernel::value::parse_date;
-use ferrum_kernel::{Calendar, Ctx, Doc, DocHook, Error, FieldError, HookCtx, Kernel, Result, Tx, outbox};
+use ferrum_kernel::{Action, Calendar, Ctx, Doc, DocHook, Error, FieldError, HookCtx, Kernel, Result, Tx, outbox};
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
@@ -489,10 +489,11 @@ impl DocHook for WorkOrderHook {
         entries.sort();
         entries.dedup();
         if !entries.is_empty() {
+            // Giving this work order's own issues back is cancelling it: the right is asked here, before ERP is.
+            hc.ctx.require("ServiceWorkOrder", Action::Cancel)?;
             let co = company(hc.kernel, hc.ctx, hc.tx, id(doc, "company").ok_or_else(|| Error::field("company", "is required"))?).await?;
             for se in entries {
-                // Cancelling the work order is the right; a manager needs no stock rights to give its parts back.
-                crate::erp::cancel_issue(hc.kernel, &elevated(hc.ctx), hc.tx, co.id, wo, se).await?;
+                crate::erp::cancel_issue(hc.kernel, hc.ctx, hc.tx, co.id, wo, se).await?;
             }
         }
         let mut v = Doc::new();
@@ -603,15 +604,16 @@ async fn check_stock(hc: &mut HookCtx<'_>, co: &Company, doc: &Doc) -> Result<Ve
     if co.allow_negative_stock {
         return Ok(errors);
     }
-    // ERP says what is on hand (a query reads as its caller, and a technician reads no stock: asked as the engine, nothing of cost).
+    // ERP says what is on hand, for the work order's own parts and warehouses only; the person is told enough or not enough,
+    // never the quantity (the authority is Field Service's use of the operation, not the person's stock rights).
     let wanted: Vec<(Uuid, Uuid)> = need.keys().copied().collect();
-    let on_hand = crate::erp::available(hc.kernel, &elevated(hc.ctx), hc.tx, co.id, &wanted).await?;
+    let on_hand = crate::erp::available(hc.kernel, hc.ctx, hc.tx, co.id, &wanted).await?;
     for ((item, wh), (qty, idxs)) in need {
         let available = on_hand.get(&(item, wh)).copied().unwrap_or_default();
         if available < qty {
             let w = get(hc.kernel, hc.ctx, hc.tx, "Warehouse", wh).await?;
             let msg =
-                format!("not enough stock in {}: {} available, {} needed", s(&w, "warehouse_name").unwrap_or_default(), available.normalize(), qty.normalize());
+                format!("not enough stock in {}: {} needed", s(&w, "warehouse_name").unwrap_or_default(), qty.normalize());
             errors.extend(idxs.into_iter().map(|i| FieldError::new("qty", msg.clone()).in_row("parts", i)));
         }
     }
@@ -622,6 +624,9 @@ async fn check_stock(hc: &mut HookCtx<'_>, co: &Company, doc: &Doc) -> Result<Ve
 /// sold), one call for each part row under a key made of the work order and the row, so completing again, or a retry
 /// after a lost answer, issues once; the value issued is written back to each part and ERP's stock entry is named on it.
 async fn issue_parts(hc: &mut HookCtx<'_>, doc: &Doc) -> Result<()> {
+    // ERP's operation acts under this app's granted use: whether this person may complete THIS work order is asked here, and
+    // only this work order's own parts, from the warehouses its rows name, are sent.
+    hc.ctx.require("ServiceWorkOrder", Action::Submit)?;
     let wo = id(doc, "id").ok_or_else(|| Error::internal("work order without id"))?;
     let co = company(hc.kernel, hc.ctx, hc.tx, id(doc, "company").ok_or_else(|| Error::field("company", "is required"))?).await?;
     let sctx = sys(hc.ctx);
@@ -636,8 +641,7 @@ async fn issue_parts(hc: &mut HookCtx<'_>, doc: &Doc) -> Result<()> {
         let warehouse = id(&r, "warehouse").ok_or_else(|| Error::field("warehouse", "choose the warehouse the part comes from"))?;
         let qty = r.get("qty").cloned().unwrap_or(Value::Null);
         let line = crate::erp::Line { item, qty: &qty, batch: s(&r, "batch_no"), serial: s(&r, "serial_no") };
-        // The technician needs no stock rights: completing the job is the right, and ERP posts it in their name.
-        let issued = crate::erp::issue_stock(hc.kernel, &elevated(hc.ctx), hc.tx, co.id, warehouse, wo, &label(doc), part, line).await?;
+        let issued = crate::erp::issue_stock(hc.kernel, hc.ctx, hc.tx, co.id, warehouse, wo, &label(doc), part, line).await?;
         let mut v = Doc::new();
         v.insert("cost".into(), money(issued.value));
         v.insert("stock_entry".into(), json!(issued.entry.to_string()));

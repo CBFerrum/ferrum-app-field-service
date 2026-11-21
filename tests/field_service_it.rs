@@ -647,7 +647,7 @@ async fn scenario() {
     let short = alice_u.try_act("ServiceWorkOrder", wo1, "complete", json!({})).await;
     match &short {
         Err(Error::Validation(e)) => {
-            assert!(e.iter().any(|f| f.message == "not enough stock in Van Alice: 2 available, 3 needed" && f.row == Some(("parts".into(), 1))), "{e:?}")
+            assert!(e.iter().any(|f| f.message == "not enough stock in Van Alice: 3 needed" && f.row == Some(("parts".into(), 1))), "{e:?}")
         }
         other => panic!("three valves from a van with two: {other:?}"),
     }
