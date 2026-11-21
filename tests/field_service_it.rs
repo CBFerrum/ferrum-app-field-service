@@ -717,10 +717,7 @@ async fn scenario() {
     }
     assert_eq!(invoices.len(), 1, "four clicks at once make one invoice");
     let made_for_wo = admin
-        .count(
-            "select count(*) from e_sales_invoice where tenant_id = $1 and reference_entity = 'ServiceWorkOrder' and reference_id = $2::text",
-            wo1,
-        )
+        .count("select count(*) from e_sales_invoice where tenant_id = $1 and reference_entity = 'ServiceWorkOrder' and reference_id = $2::text", wo1)
         .await;
     assert_eq!(made_for_wo, 1);
     let posted = admin.submit("SalesInvoice", invoices[0]).await;
