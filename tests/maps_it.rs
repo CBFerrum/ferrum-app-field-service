@@ -435,8 +435,8 @@ fn apply_plan_twice_with_one_key_schedules_once() {
         w.job_at("51.78", "-0.12").await;
         let plan = w.plan_day(json!({})).await.expect("planned")["plan"].as_str().unwrap().to_string();
         assert_eq!(w.solved(&plan).await["status"], "Done");
-        let apply =
-            || w.shop.invoke(&w.shop.dispatcher, &w.capability("apply_plan"), json!({"id": w.shop.settings, "params": {"plan": plan}}), Some("apply-1"));
+        let cap = w.capability("apply_plan");
+        let apply = || w.shop.invoke(&w.shop.dispatcher, &cap, json!({"id": w.shop.settings, "params": {"plan": plan}}), Some("apply-1"));
         let (first, second) = (apply().await.expect("applied"), apply().await.expect("answered again"));
         assert!(!first.repeated && second.repeated, "{first:?} {second:?}");
         assert_eq!(first.result, second.result);
