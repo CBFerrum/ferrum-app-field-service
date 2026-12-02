@@ -270,7 +270,7 @@ async fn scenario() {
     ferrum_kernel::vault::open(&db, opener, false).await.expect("the vault");
     let mut packages = ferrum_domain::packages().expect("platform packages");
     packages.extend(ferrum_app_erp::packages().expect("ERP's packages"));
-    packages.extend(ferrum_app_field_service::packages().expect("app packages"));
+    packages.extend(ferrum_app_field_service::packages().expect("app packages").into_iter().filter(|p| p.name() != "field_service_maps"));
     let catalog = Catalog::from_packages(packages).expect("catalog");
     let mut hooks = HookRegistry::default();
     ferrum_domain::register(&mut hooks);

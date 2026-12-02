@@ -90,6 +90,10 @@ pub async fn set_status(k: &Kernel, ctx: &Ctx, tx: &mut Tx, appointment: Uuid, s
             .execute(&mut **tx)
             .await?;
     }
+    // A visit that will not happen any more: its customer's link (Maps) opens nothing.
+    if !ACTIVE.contains(&status) {
+        crate::maps::ended(k, ctx, tx, appointment).await;
+    }
     Ok(())
 }
 
@@ -537,13 +541,25 @@ pub async fn advance(hc: &mut HookCtx<'_>, wo: &Doc, to: &str, params: &Value) -
             let first: Vec<String> = rows(&appt, "technicians").iter().filter_map(|r| s(r, "technician_name").map(first_name)).collect();
             let message =
                 format!("Your service visit is scheduled for {when} with {}.", if first.is_empty() { "our technician".into() } else { first.join(" and ") });
-            emailed = tell_customer(hc.kernel, hc.ctx, hc.tx, &fresh, "Your service visit is scheduled", &message).await?;
+            emailed = tell_customer(hc.kernel, hc.ctx, hc.tx, &fresh, "Your service visit is scheduled", &message, None).await?;
         }
         // Not "on the way now" for setting off a phone sent long after.
         "En Route" if held.is_none_or(|t| t > Utc::now() - Duration::minutes(5)) => {
             let who = rows(&appt, "technicians").iter().find_map(|r| s(r, "technician_name").map(first_name)).unwrap_or_else(|| "Your technician".into());
-            emailed = tell_customer(hc.kernel, hc.ctx, hc.tx, &fresh, "Your technician is on the way", &format!("{who} is on the way to you now.")).await?;
+            // With Maps and a technician who shares their position, the customer is given a link to follow them.
+            let follow = crate::maps::share_for(hc.kernel, hc.ctx, hc.tx, &appt, &fresh).await;
+            emailed = tell_customer(
+                hc.kernel,
+                hc.ctx,
+                hc.tx,
+                &fresh,
+                "Your technician is on the way",
+                &format!("{who} is on the way to you now."),
+                follow.as_deref(),
+            )
+            .await?;
         }
+        "On Site" => crate::maps::arrived(hc.kernel, hc.ctx, hc.tx, appt_id).await,
         _ => {}
     }
     Ok(json!({"status": fresh.get("status"), "appointment": appt_id.to_string(), "customer_emailed": emailed}))
@@ -556,7 +572,7 @@ pub fn first_name(full: &str) -> String {
 
 /// Emails the work order's contact (or its request's, or the customer's) when the settings say
 /// so and the Mail app is installed, with a tracking link when the job came from a request.
-async fn tell_customer(k: &Kernel, ctx: &Ctx, tx: &mut Tx, wo: &Doc, subject: &str, message: &str) -> Result<bool> {
+async fn tell_customer(k: &Kernel, ctx: &Ctx, tx: &mut Tx, wo: &Doc, subject: &str, message: &str, follow: Option<&str>) -> Result<bool> {
     let settings = Settings::load(k, ctx, tx).await?;
     if !settings.notify_customer || !ctx.schema.packages.iter().any(|p| p == "comms") {
         return Ok(false);
@@ -581,6 +597,9 @@ async fn tell_customer(k: &Kernel, ctx: &Ctx, tx: &mut Tx, wo: &Doc, subject: &s
     let mut html = format!("<p>{}</p><p>Reference: {}</p>", notify::escape(message), notify::escape(s(wo, "number").unwrap_or_default()));
     if let Some(url) = link {
         html.push_str(&format!("<p><a href=\"{u}\">Follow your service visit</a></p>", u = notify::escape(&url)));
+    }
+    if let Some(url) = follow {
+        html.push_str(&format!("<p><a href=\"{u}\">Follow your technician</a></p>", u = notify::escape(url)));
     }
     let wo_id = id(wo, "id").ok_or_else(|| Error::internal("work order without id"))?;
     notify::email_customer(k, ctx, tx, &to, subject, &html, ("ServiceWorkOrder", wo_id)).await

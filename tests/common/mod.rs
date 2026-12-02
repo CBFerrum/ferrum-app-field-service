@@ -7,10 +7,15 @@ use chrono::{DateTime, Duration, NaiveDate, SecondsFormat, TimeZone, Utc};
 use ferrum_kernel::capability::{Invocation, Receipt};
 use ferrum_kernel::{Ctx, Doc, Kernel, ListQuery, Result};
 #[allow(unused_imports)]
-pub use ferrum_testkit::{Kit, Workspace, app, database, dec, obj, refused, run, uid};
+pub use ferrum_testkit::{App, Kit, Workspace, app, database, dec, obj, refused, run, uid};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use uuid::Uuid;
+
+/// This app's packages but the connector with Maps, which depends on an app these suites do not boot.
+pub fn without_maps() -> std::result::Result<Vec<ferrum_meta::Package>, ferrum_meta::MetaError> {
+    Ok(ferrum_app_field_service::packages()?.into_iter().filter(|p| p.name() != "field_service_maps").collect())
+}
 
 pub const ZONE: &str = "Europe/London";
 
@@ -19,7 +24,10 @@ static KIT: tokio::sync::OnceCell<Kit> = tokio::sync::OnceCell::const_new();
 /// The binary's kernel, booted by the first test that asks.
 pub async fn kit() -> &'static Kit {
     KIT.get_or_init(|| async {
-        let apps = [app!("erp", ferrum_app_erp), app!("field-service", ferrum_app_field_service)];
+        // Field Service without its connector with Maps (tests/maps_it.rs boots Maps beside it).
+        let field_service =
+            App { id: "field-service", packages: without_maps, register: ferrum_app_field_service::register, reports: ferrum_app_field_service::reports };
+        let apps = [app!("erp", ferrum_app_erp), field_service];
         Kit::boot(&database("FERRUM_FIELD_SERVICE_TEST_DATABASE_URL"), &apps).await
     })
     .await
@@ -70,8 +78,12 @@ pub struct Shop {
 
 impl Shop {
     pub async fn open(slug: &str) -> Shop {
-        let kit = kit().await;
-        let ws = kit.workspace(slug, &["field_service"], json!({"fiscal_year_start_month": 4, "timezone": ZONE})).await;
+        Shop::open_in(kit().await, &["field_service"], slug).await
+    }
+
+    /// The same firm in a workspace of `packages`, on a kit that boots more apps (the suite with Maps).
+    pub async fn open_in(kit: &Kit, packages: &[&str], slug: &str) -> Shop {
+        let ws = kit.workspace(slug, packages, json!({"fiscal_year_start_month": 4, "timezone": ZONE})).await;
         let k = ws.k.clone();
         let admin = ws.admin.clone();
         let find = |entity: &'static str, filters: Value| {

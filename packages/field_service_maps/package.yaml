@@ -1,0 +1,101 @@
+package: field_service_maps
+version: 0.1.0
+label: Field Service Maps
+description: "Job sites found on the map, the day planned into routes, technicians' positions shared with their consent, and customers following their technician - Field Service with Maps."
+depends: [field_service, maps]
+field_prefix: fsm_
+# Maps' operations this connector calls through the platform's gate (src/maps.rs), at the versions it was built for.
+uses:
+  - {capability: maps.map_request.create, version: "^0.1"}
+  - {capability: maps.map_request.read, version: "^0.1"}
+  - {capability: maps.route_plan.create, version: "^0.1"}
+  - {capability: maps.route_plan.read, version: "^0.1"}
+  - {capability: maps.location_tracker.create, version: "^0.1"}
+  - {capability: maps.location_tracker.switch, version: "^0.1"}
+  - {capability: maps.location_tracker.list, version: "^0.1"}
+  - {capability: maps.location_share.create, version: "^0.1"}
+  - {capability: maps.location_share.stop_done, version: "^0.1"}
+  - {capability: maps.location_share.end, version: "^0.1"}
+
+overlays:
+  - entity: ServiceWorkOrder
+    ops:
+      - {op: add_field, column: true, field: {name: fsm_located, type: select, options: [Pending, Located, Not Found], read_only: true, no_copy: true, label: Located On The Map,
+          description: "Empty: the coordinates were typed or dragged by a person and are never overwritten"}}
+      - {op: add_field, column: true, field: {name: fsm_geocode_request, type: data, max_length: 36, read_only: true, hidden: true, no_copy: true}}
+      - {op: add_field, column: true, field: {name: fsm_address_digest, type: data, max_length: 64, read_only: true, hidden: true, no_copy: true}}
+  - entity: CustomerEquipment
+    ops:
+      - {op: add_field, column: true, field: {name: fsm_located, type: select, options: [Pending, Located, Not Found], read_only: true, no_copy: true, label: Located On The Map,
+          description: "Empty: the coordinates were typed or dragged by a person and are never overwritten"}}
+      - {op: add_field, column: true, field: {name: fsm_geocode_request, type: data, max_length: 36, read_only: true, hidden: true, no_copy: true}}
+      - {op: add_field, column: true, field: {name: fsm_address_digest, type: data, max_length: 64, read_only: true, hidden: true, no_copy: true}}
+  - entity: ServiceAppointment
+    ops:
+      - {op: add_field, column: true, field: {name: fsm_share, type: link, to: LocationShare, read_only: true, hidden: true, no_copy: true, label: Shared Arrival}}
+      - {op: add_field, column: true, field: {name: fsm_share_link, type: data, max_length: 300, read_only: true, hidden: true, no_copy: true, label: Customer's Link}}
+      - {op: add_field, column: true, field: {name: fsm_eta, type: datetime, read_only: true, no_copy: true, label: Expected Arrival}}
+      - {op: add_field, column: true, field: {name: fsm_eta_source, type: data, max_length: 20, read_only: true, no_copy: true, label: Expected Arrival By}}
+  - entity: Technician
+    ops:
+      - {op: add_field, column: true, field: {name: fsm_tracker, type: link, to: LocationTracker, read_only: true, hidden: true, no_copy: true, label: Position Sharing}}
+      - op: add_action
+        action:
+          name: share_location
+          label: Share My Position
+          permission: read
+          hidden: true
+          params:
+            - {name: "on", type: check, label: Share, required: true}
+            - {name: consent_version, type: int, label: Consent Text Read, description: "The version of Maps' consent text the person read; required to switch on"}
+          contract:
+            effect: transactional_action
+            returns: {type: object, properties: {sharing: {type: string}, sharing_until: {type: [string, "null"]}}}
+            completion: "The technician's own phone shares its position until sharing_until, or stops sharing with the latest position blanked, committed with this receipt"
+  - entity: FieldServiceSettings
+    ops:
+      - {op: add_field, column: true, field: {name: fsm_geocode, type: check, default: true, label: Find Addresses On The Map, description: "A saved work order or piece of equipment with an address and no coordinates is looked up"}}
+      - {op: add_field, column: true, field: {name: fsm_share_on_travel, type: check, default: true, label: Customers Follow Their Technician, description: "When a technician sets off and shares their position, the customer is sent a link"}}
+      - {op: add_field, column: true, field: {name: fsm_respect_territory, type: check, default: true, label: Keep Technicians In Their Territory, description: "A planned day puts a work order only on technicians of its territory"}}
+      - {op: add_field, column: true, field: {name: fsm_window_minutes, type: int, default: 120, min: 15, max: 1440, label: Preferred Time Window (Minutes), description: "How long after a work order's preferred time its visit may start"}}
+      - {op: add_field, column: true, field: {name: fsm_break_minutes, type: int, default: 30, min: 0, max: 240, label: Break (Minutes), description: "Each technician's break in a planned day; 0: none"}}
+      - {op: add_field, column: true, field: {name: fsm_break_from, type: data, max_length: 5, default: "12:00", label: Break Not Before, description: "HH:MM, local time"}}
+      - {op: add_field, column: true, field: {name: fsm_break_to, type: data, max_length: 5, default: "14:00", label: Break Not After, description: "HH:MM, local time"}}
+      - op: add_action
+        action:
+          name: plan_day
+          label: Plan The Day
+          permission: write
+          hidden: true
+          params:
+            - {name: date, type: date, label: Day, required: true}
+            - {name: territory, type: link, to: ServiceTerritory, label: Territory, description: "Left empty, every territory"}
+          contract:
+            effect: transactional_action
+            returns: {type: object, properties: {plan: {type: string, format: uuid}, skipped: {type: array}, jobs: {type: integer}, technicians: {type: integer}}}
+            completion: "A route plan for the day's unplanned work orders and available technicians is queued with Maps, committed with this receipt; the answer comes later, in plan_result"
+      - op: add_action
+        action:
+          name: plan_result
+          label: Show The Plan
+          permission: read
+          read_only: true
+          hidden: true
+          params:
+            - {name: plan, type: data, label: Plan, required: true}
+          contract:
+            effect: query
+            returns: {type: object}
+            completion: "What the plan holds now: its status, its routes by technician and work order, and what could not be placed"
+      - op: add_action
+        action:
+          name: apply_plan
+          label: Apply The Plan
+          permission: write
+          hidden: true
+          params:
+            - {name: plan, type: data, label: Plan, required: true}
+          contract:
+            effect: transactional_action
+            returns: {type: object, properties: {scheduled: {type: array}, conflicts: {type: array}, changed: {type: array}, unassigned: {type: array}}}
+            completion: "Each placed work order is scheduled as a visit of its own, those changed since the plan or in conflict left alone and told, committed with this receipt"

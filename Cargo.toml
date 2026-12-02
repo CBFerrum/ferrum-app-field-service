@@ -29,6 +29,8 @@ hex = "0.4"
 [dev-dependencies]
 # ERP is reached through its operations (`uses`), never compiled against; the tests install it beside this app.
 ferrum-app-erp = { git = "https://github.com/CBFerrum/ferrum-app-erp", branch = "main" }
+# Maps is reached through its operations (`uses`), never compiled against; the tests install it beside this app.
+ferrum-app-maps = { git = "https://github.com/CBFerrum/ferrum-app-maps", branch = "main" }
 ferrum-apps = { git = "https://github.com/CBFerrum/Ferrum", branch = "main" }
 ferrum-testkit = { git = "https://github.com/CBFerrum/Ferrum", branch = "main" }
 tokio = { version = "1.45", features = ["rt-multi-thread", "macros", "sync", "time", "signal"] }

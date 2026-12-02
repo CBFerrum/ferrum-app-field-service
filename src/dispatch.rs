@@ -74,27 +74,27 @@ pub(crate) async fn technicians(tx: &mut Tx, ctx: &Ctx, settings: &Settings, ter
 }
 
 /// One technician's place on an appointment.
-struct Booking {
-    technician: Uuid,
-    appointment: Uuid,
-    number: String,
-    status: String,
-    start: Ts,
-    end: Ts,
-    actual_start: Option<Ts>,
-    actual_end: Option<Ts>,
-    work_order: Uuid,
-    wo_number: String,
-    customer: String,
-    priority: Option<String>,
-    site: Option<(Decimal, Decimal)>,
-    busy: bool,
+pub(crate) struct Booking {
+    pub(crate) technician: Uuid,
+    pub(crate) appointment: Uuid,
+    pub(crate) number: String,
+    pub(crate) status: String,
+    pub(crate) start: Ts,
+    pub(crate) end: Ts,
+    pub(crate) actual_start: Option<Ts>,
+    pub(crate) actual_end: Option<Ts>,
+    pub(crate) work_order: Uuid,
+    pub(crate) wo_number: String,
+    pub(crate) customer: String,
+    pub(crate) priority: Option<String>,
+    pub(crate) site: Option<(Decimal, Decimal)>,
+    pub(crate) busy: bool,
 }
 
 type BookingRow = (Uuid, Uuid, String, String, Ts, Ts, Option<Ts>, Option<Ts>, Uuid, String, String, Option<String>, Option<Decimal>, Option<Decimal>, bool);
 
 /// Technicians' non-cancelled appointments overlapping `[from, to)`, within `scope` when given.
-async fn bookings(tx: &mut Tx, ctx: &Ctx, from: Ts, to: Ts, exclude_wo: Option<Uuid>, scope: Option<&RowScope>) -> Result<Vec<Booking>> {
+pub(crate) async fn bookings(tx: &mut Tx, ctx: &Ctx, from: Ts, to: Ts, exclude_wo: Option<Uuid>, scope: Option<&RowScope>) -> Result<Vec<Booking>> {
     let child = child_table(ctx, "ServiceAppointment", "technicians")?;
     let mut qb = QueryBuilder::new(format!(
         "select t.technician, a.id, coalesce(a.number, a.id::text), a.status, a.scheduled_start, a.scheduled_end, a.actual_start, a.actual_end, \
@@ -401,6 +401,8 @@ pub async fn board(k: &Kernel, ctx: &Ctx, query: &Map<String, Value>) -> Result<
     .bind(&ids)
     .fetch_all(&mut *tx)
     .await?;
+    // Where the technicians who share their position are: for dispatchers, with the connector with Maps installed.
+    let positions = if crate::maps::installed(ctx) && crate::is_dispatcher(ctx) { Some(crate::maps::positions(k, ctx, &mut tx).await) } else { None };
     tx.rollback().await?;
     let unscheduled: Vec<Value> = open
         .into_iter()
@@ -415,9 +417,13 @@ pub async fn board(k: &Kernel, ctx: &Ctx, query: &Map<String, Value>) -> Result<
             })
         })
         .collect();
-    Ok(json!({
+    let mut board = json!({
         "from": from.to_string(), "to": to.to_string(), "time_zone": tz.name(), "travel_speed_kmh": money(settings.speed_kmh),
         "technicians": people, "unscheduled": unscheduled,
         "resources": kept.iter().map(|(rid, name, kind, active)| json!({"id": rid, "name": name, "kind": kind, "active": active})).collect::<Vec<_>>(),
-    }))
+    });
+    if let Some(p) = positions {
+        board["positions"] = p;
+    }
+    Ok(board)
 }
