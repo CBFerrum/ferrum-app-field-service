@@ -572,6 +572,8 @@ async fn signature_file_ok(hc: &mut HookCtx<'_>, value: &str) -> Result<bool> {
 /// negative stock) enough stock. The stock engine checks again under its lock when posting;
 /// this answers per row first.
 async fn check_stock(hc: &mut HookCtx<'_>, co: &Company, doc: &Doc) -> Result<Vec<FieldError>> {
+    // The question to ERP below is asked as the engine: only a person who may complete THIS work order gets it asked.
+    hc.ctx.require("ServiceWorkOrder", Action::Submit)?;
     let mut errors = Vec::new();
     let mut need: BTreeMap<(Uuid, Uuid), (Decimal, Vec<usize>)> = BTreeMap::new();
     for (i, r) in rows(doc, "parts").iter().enumerate() {

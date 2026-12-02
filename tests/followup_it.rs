@@ -93,6 +93,30 @@ fn a_technician_off_the_crew_cannot() {
     });
 }
 
+/// The crew guard is the only thing that decides here: the planner may change every work order (so the platform lets the
+/// action through), is neither a dispatcher nor a service manager, and is not on this job's crew.
+#[test]
+fn someone_who_may_change_the_job_but_is_not_on_its_crew_cannot() {
+    run(async {
+        let shop = Shop::open("fu4b").await;
+        shop.role(
+            "Field Planner",
+            json!([
+                {"entity": "ServiceWorkOrder", "read": true, "write": true, "submit": true, "read_groups": ["planning"], "write_groups": ["planning"]},
+                {"entity": "Customer", "read": true}, {"entity": "Company", "read": true},
+            ]),
+        )
+        .await;
+        let planner = shop.ws.user(&format!("planner@{}.test", shop.slug), &["Field Planner"]).await;
+        let job = shop.job(json!({})).await;
+        shop.on_site(job, 9).await;
+        let orders = "select count(*) from e_service_work_order where tenant_id = $1 and $2::uuid is not null";
+        let before = shop.count(orders, job).await;
+        refused(shop.try_act(&planner, "ServiceWorkOrder", job, "create_follow_up", follow("Not on the crew")).await, "forbidden", "not assigned");
+        assert_eq!(shop.count(orders, job).await, before, "nothing made");
+    });
+}
+
 #[test]
 fn not_from_a_new_or_cancelled_job() {
     run(async {
