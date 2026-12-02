@@ -99,6 +99,16 @@ export interface Board {
   unscheduled: Job[];
   /** The active resources, for the planner; absent from an older server. */
   resources?: Resource[];
+  /** Where the technicians who share their position are now: present only for a dispatcher where the Maps connector is
+   *  installed (the map and the day planner are offered by this key alone). */
+  positions?: Position[];
+}
+
+export interface Position {
+  technician: string;
+  lat: number;
+  lng: number;
+  at: string;
 }
 
 /** Statuses that hold a technician's time. */

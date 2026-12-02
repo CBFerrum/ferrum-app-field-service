@@ -1,1 +1,0 @@
-import{a6 as n,b4 as i,j as a,bq as t,t as e,b3 as c}from"./index-Bb75C96U.js";function l(){const s=n().data?.user,r=i(s);return a.jsxs("nav",{className:"fs-tabs","aria-label":e("Field Service"),children:[r&&a.jsx(t,{to:"/dispatch",children:e("Dispatch")}),s&&(c(s)||!r)&&a.jsx(t,{to:"/day",children:e("My day")})]})}export{l as T};
