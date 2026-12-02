@@ -7,7 +7,7 @@
 
 <br>
 
-[![Version](https://img.shields.io/badge/version-0.7.0-a63e30?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.8.0-a63e30?style=flat-square)](CHANGELOG.md)
 [![Licence: AGPL-3.0](https://img.shields.io/badge/licence-AGPL--3.0-blue?style=flat-square)](LICENSE)
 [![Ferrum platform](https://img.shields.io/badge/runs%20on-Ferrum-2f5bea?style=flat-square)](https://github.com/CBFerrum/Ferrum)
 ![Rust](https://img.shields.io/badge/Rust-server-b7410e?style=flat-square&logo=rust)
@@ -47,7 +47,7 @@ through ERP.
 
 | | |
 |---|---|
-| **Version** | 0.7.0 (platform `>=0.4.0, <0.5`) |
+| **Version** | 0.8.0 (platform `>=0.4.0, <0.5`) |
 | **Kind** | Own interface at `/field-service/` (dispatch board, technician's day, work order pages), plus generic records screens; installable on a phone |
 | **What it adds** | 21 entities (10 main, 11 child tables), 3 roles, 6 reports, 1 menu module, 2 public endpoints |
 | **Depends on** | Ferrum core and **ERP** (installing Field Service installs ERP) |
@@ -191,6 +191,17 @@ through ERP.
   edge to change its length. A refused move goes back and shows the server's reason. The keyboard and drawer do everything the pointer does.
 - **Week view.** Each technician's days by how full they are, to find the day with room.
 - **Filters.** By territory, skill and view.
+
+### 🗺️ With Maps (the connector app)
+
+Where Maps is installed, `field-service-maps` adds: the address of a work order or a piece of equipment found on the map once
+and a newer address wins (typed or dragged coordinates are never overwritten); **Plan the day**, which asks Maps' solver to
+place the waiting work orders over the technicians working that day (hours in their time zone, home, skills, territory,
+a break) and applies the plan visit by visit, listing what changed or no longer fits instead of forcing it; a technician's own
+switch for **sharing their position** after reading Maps' consent text; a link in the "on the way" email to follow the technician,
+with Maps' arrival estimate on the visit and on the tracking page; and where the sharing technicians are on the dispatcher's board.
+Without it nothing changes. Proved by `tests/maps_it.rs` and the screens' tests (`ui/src/maps.test.tsx`, `location.test.ts`).
+Nothing has run against a real geocoder, router or phone.
 
 ### 📱 The technician's day
 
@@ -375,6 +386,7 @@ Reports: six, listed under Features. Print formats: none ship. Scheduled jobs: c
 |---|---|---|
 | **ERP** | Customers, items, warehouses, stock entries, price lists, taxes and sales invoices | ERP installed (comes with Field Service) |
 | **Helpdesk** | A ticket becomes a request, copying customer, contact, priority and equipment by serial number | Helpdesk installed (optional) |
+| **Maps** | The connector app `field-service-maps`: job sites found on the map, the day planned into routes, technicians' positions shared with their consent, the customer's link and arrival time | Maps >= 0.1 installed (optional); `tests/maps_it.rs` |
 | **Mail** | Confirmations, visit window, on-the-way and tracking emails | Mail app and its public URL (optional) |
 | **Platform notifications and webhooks** | In-app bell, events for automations and webhooks | Platform |
 | **MCP** | AI agents work with every record under each person's permissions | Platform's MCP server |

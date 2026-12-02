@@ -128,6 +128,7 @@ impl DocHook for Locate {
 
     async fn after_save(&self, hc: &mut HookCtx<'_>, doc: &Doc, _old: Option<&Doc>) -> Result<()> {
         let Some(record) = id(doc, "id") else { return Ok(()) };
+        let entity = hc.entity.def.name.clone();
         let Some(address) = s(doc, "site_address").map(str::trim).filter(|a| !a.is_empty()) else { return Ok(()) };
         let digest = sha(&address.to_lowercase());
         let has_place = number(doc.get("latitude")).is_some() && number(doc.get("longitude")).is_some();
@@ -140,7 +141,7 @@ impl DocHook for Locate {
         if !ask || !flag(&settings_doc(hc.kernel, hc.ctx, hc.tx).await?, "fsm_geocode", true) {
             return Ok(());
         }
-        let input = json!({"values": {"kind": "Geocode", "query": address, "subject_entity": hc.entity, "subject_id": record.to_string()}});
+        let input = json!({"values": {"kind": "Geocode", "query": address, "subject_entity": entity, "subject_id": record.to_string()}});
         match call(hc.kernel, hc.ctx, hc.tx, REQUEST_CREATE, input, Some(format!("geocode:{record}:{digest}"))).await {
             Ok(made) => {
                 let Some(request) = uuid(&made, "id") else { return Ok(()) };
@@ -148,10 +149,10 @@ impl DocHook for Locate {
                 v.insert("fsm_geocode_request".into(), json!(request.to_string()));
                 v.insert("fsm_address_digest".into(), json!(digest));
                 v.insert("fsm_located".into(), json!("Pending"));
-                hc.kernel.set_values_tx(&sys(hc.ctx), hc.tx, hc.entity, record, v).await
+                hc.kernel.set_values_tx(&sys(hc.ctx), hc.tx, &entity, record, v).await
             }
             Err(e) => {
-                tracing::warn!(entity = hc.entity, %record, "Maps would not find the address: {e}");
+                tracing::warn!(%entity, %record, "Maps would not find the address: {e}");
                 Ok(())
             }
         }
