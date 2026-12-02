@@ -59,6 +59,11 @@ async fn call(k: &Kernel, ctx: &Ctx, tx: &mut Tx, capability: &str, input: Value
     Ok(k.call_tx(&notify::handle(k)?, ctx, tx, &inv).await?.result)
 }
 
+/// A text field of a JSON object answered by Maps (a `Doc` is read with `s`).
+fn vs<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
+    v.get(key).and_then(Value::as_str)
+}
+
 fn uuid(v: &Value, field: &str) -> Option<Uuid> {
     v.get(field).and_then(Value::as_str).and_then(|x| x.parse().ok())
 }
@@ -208,7 +213,7 @@ async fn located(k: &Kernel, ctx: &Ctx, tx: &mut Tx, entity: &str, record: Uuid,
     }
     let answer = call(k, &elevated(ctx), tx, REQUEST_READ, json!({"id": request.to_string()}), None).await?;
     let mut v = Doc::new();
-    match (s(&answer, "status"), answer.pointer("/result/results/0")) {
+    match (vs(&answer, "status"), answer.pointer("/result/results/0")) {
         (Some("Done"), Some(first)) if first.get("lat").and_then(Value::as_f64).is_some() && first.get("lng").and_then(Value::as_f64).is_some() => {
             v.insert("latitude".into(), degrees(first["lat"].as_f64().unwrap_or_default()));
             v.insert("longitude".into(), degrees(first["lng"].as_f64().unwrap_or_default()));
@@ -282,7 +287,7 @@ async fn sharing_now(k: &Kernel, ctx: &Ctx, tx: &mut Tx, technician: Uuid) -> Re
     // only whether it is on leaves.
     let input = json!({"filters": [["subject_entity", "=", "Technician"], ["subject_id", "=", technician.to_string()]], "limit": 1});
     let found = call(k, &elevated(ctx), tx, TRACKER_LIST, input, None).await?;
-    Ok(found.as_array().and_then(|l| l.first()).is_some_and(|t| s(t, "sharing") == Some("On")))
+    Ok(found.as_array().and_then(|l| l.first()).is_some_and(|t| vs(t, "sharing") == Some("On")))
 }
 
 /// The customer's link for a visit just set off for: a share to the work order's place from the technician's tracker, once
@@ -326,7 +331,7 @@ async fn try_share(k: &Kernel, ctx: &Ctx, tx: &mut Tx, appointment: &Doc, wo: &D
                         "expires_at": ts_value(until), "stops": [stop]});
     let made = call(k, ctx, tx, SHARE_CREATE, json!({"values": values}), Some(format!("share:ServiceAppointment:{appt}"))).await?;
     let Some(share) = uuid(&made, "id") else { return Ok(None) };
-    let link = made.get("stops").and_then(Value::as_array).and_then(|l| l.first()).and_then(|x| s(x, "link")).filter(|l| !l.is_empty()).map(str::to_string);
+    let link = made.get("stops").and_then(Value::as_array).and_then(|l| l.first()).and_then(|x| vs(x, "link")).filter(|l| !l.is_empty()).map(str::to_string);
     let mut v = Doc::new();
     v.insert("fsm_share".into(), json!(share.to_string()));
     v.insert("fsm_share_link".into(), json!(link));
@@ -483,7 +488,7 @@ async fn plan_day(hc: &mut HookCtx<'_>, doc: &Doc, params: &Value) -> Result<Val
     }
     let bound = jobs.len();
     // The work orders waiting to be scheduled, the way the board lists them.
-    let orders: Vec<(Uuid, i64, Option<Decimal>, Option<Decimal>, Option<i32>, Option<Ts>, Option<String>, Option<Uuid>)> = sqlx::query_as(
+    let orders: Vec<(Uuid, i64, Option<Decimal>, Option<Decimal>, Option<i64>, Option<Ts>, Option<String>, Option<Uuid>)> = sqlx::query_as(
         "select id, version::bigint, latitude, longitude, estimated_duration_minutes, preferred_start, priority, territory from e_service_work_order \
          where tenant_id = $1 and docstatus = 0 and status = 'New' and ($2::uuid is null or territory = $2) \
          order by case priority when 'Urgent' then 0 when 'High' then 1 when 'Medium' then 2 else 3 end, response_due asc nulls last, reported_at, id limit $3",
@@ -520,7 +525,7 @@ async fn plan_day(hc: &mut HookCtx<'_>, doc: &Doc, params: &Value) -> Result<Val
         };
         jobs.push(json!({"ref": wo.to_string(), "version": version, "kind": "visit",
                          "place": {"lat": lat.to_string().parse::<f64>().unwrap_or_default(), "lng": lng.to_string().parse::<f64>().unwrap_or_default()},
-                         "minutes": minutes.map_or(settings.default_duration, i64::from), "windows": windows, "skills": skills,
+                         "minutes": minutes.unwrap_or(settings.default_duration), "windows": windows, "skills": skills,
                          "priority": priority.unwrap_or_else(|| "Medium".into())}));
     }
     if vehicles.is_empty() || jobs.len() == bound {
@@ -544,7 +549,7 @@ async fn own_plan(hc: &mut HookCtx<'_>, doc: &Doc, params: &Value) -> Result<(Uu
     require_dispatcher(hc.ctx, "plan the day")?;
     let plan = text_id(params, "plan")?;
     let found = call(hc.kernel, &elevated(hc.ctx), hc.tx, PLAN_READ, json!({"id": plan.to_string()}), None).await?;
-    let mine = s(&found, "subject_entity") == Some("FieldServiceSettings") && s(&found, "subject_id") == id(doc, "id").map(|i| i.to_string()).as_deref();
+    let mine = vs(&found, "subject_entity") == Some("FieldServiceSettings") && vs(&found, "subject_id") == id(doc, "id").map(|i| i.to_string()).as_deref();
     if !mine {
         return Err(Error::NotFound("that plan".into()));
     }
@@ -553,7 +558,7 @@ async fn own_plan(hc: &mut HookCtx<'_>, doc: &Doc, params: &Value) -> Result<(Uu
 
 async fn plan_result(hc: &mut HookCtx<'_>, doc: &Doc, params: &Value) -> Result<Value> {
     let (plan, found) = own_plan(hc, doc, params).await?;
-    let status = s(&found, "status").unwrap_or("Queued");
+    let status = vs(&found, "status").unwrap_or("Queued");
     let result = found.get("result").cloned().unwrap_or(Value::Null);
     let mut people: HashMap<String, String> = HashMap::new();
     let mut numbers: HashMap<String, (String, String)> = HashMap::new();
@@ -568,7 +573,7 @@ async fn plan_result(hc: &mut HookCtx<'_>, doc: &Doc, params: &Value) -> Result<
     .await?;
     numbers.extend(orders.into_iter().map(|(i, n, c)| (i.to_string(), (n, c))));
     let named = |job: &Value| {
-        let r = s(job, "job").unwrap_or_default();
+        let r = vs(job, "job").unwrap_or_default();
         let (number, customer) = numbers.get(r).cloned().unwrap_or_default();
         json!({"work_order": r, "number": number, "customer_name": customer})
     };
@@ -578,7 +583,7 @@ async fn plan_result(hc: &mut HookCtx<'_>, doc: &Doc, params: &Value) -> Result<
         .into_iter()
         .flatten()
         .map(|r| {
-            let v = s(r, "vehicle").unwrap_or_default();
+            let v = vs(r, "vehicle").unwrap_or_default();
             let stops: Vec<Value> = r
                 .get("stops")
                 .and_then(Value::as_array)
@@ -612,23 +617,23 @@ async fn plan_result(hc: &mut HookCtx<'_>, doc: &Doc, params: &Value) -> Result<
 
 async fn apply_plan(hc: &mut HookCtx<'_>, doc: &Doc, params: &Value) -> Result<Value> {
     let (_plan, found) = own_plan(hc, doc, params).await?;
-    if s(&found, "status") != Some("Done") {
+    if vs(&found, "status") != Some("Done") {
         return Err(Error::invalid("the plan is not solved yet"));
     }
     let jobs: HashMap<String, Value> =
-        found.pointer("/problem/jobs").and_then(Value::as_array).into_iter().flatten().filter_map(|j| Some((s(j, "ref")?.to_string(), j.clone()))).collect();
+        found.pointer("/problem/jobs").and_then(Value::as_array).into_iter().flatten().filter_map(|j| Some((vs(j, "ref")?.to_string(), j.clone()))).collect();
     let (mut scheduled, mut conflicts, mut changed) = (Vec::new(), Vec::new(), Vec::new());
     for route in found.pointer("/result/routes").and_then(Value::as_array).into_iter().flatten() {
-        let Some(technician) = s(route, "vehicle") else { continue };
+        let Some(technician) = vs(route, "vehicle") else { continue };
         for stop in route.get("stops").and_then(Value::as_array).into_iter().flatten() {
-            let Some(job) = s(stop, "job").and_then(|j| jobs.get(j).map(|v| (j, v))) else { continue };
+            let Some(job) = vs(stop, "job").and_then(|j| jobs.get(j).map(|v| (j, v))) else { continue };
             // A visit already booked was only a fixed point of the plan.
             if job.1.get("vehicle").is_some_and(|v| !v.is_null()) {
                 continue;
             }
             let Ok(wo) = job.0.parse::<Uuid>() else { continue };
             let minutes = job.1.get("minutes").and_then(Value::as_i64).unwrap_or(60).max(1);
-            let Some(start) = s(stop, "start") else { continue };
+            let Some(start) = vs(stop, "start") else { continue };
             sqlx::query("savepoint fs_apply").execute(&mut **hc.tx).await?;
             let outcome: Result<Option<Value>> = async {
                 // Locked, so the work order cannot be changed between the check and the visit.
