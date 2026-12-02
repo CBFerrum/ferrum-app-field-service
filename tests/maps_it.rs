@@ -249,7 +249,13 @@ fn a_stale_geocode_does_not_overwrite_a_newer_address() {
         assert_eq!(w.requests().await, 2);
         // Events are told at least once: the older answer arrives again after the newer one, and changes nothing.
         let stale = first.as_str().expect("the first request").parse::<Uuid>().expect("an id");
-        w.shop.exec("update outbox set processed_at = null, attempts = 0 where tenant_id = $1 and topic = 'maps.request.done' and payload->>'request' = $2::uuid::text", stale).await;
+        w.shop
+            .exec(
+                "insert into outbox (tenant_id, topic, entity, record_id, payload) select tenant_id, topic, entity, record_id, payload from outbox \
+                 where tenant_id = $1 and topic = 'maps.request.done' and payload->>'request' = $2::uuid::text",
+                stale,
+            )
+            .await;
         w.shop.ws.drain().await;
         assert_eq!(w.located("ServiceWorkOrder", wo).await.1, Some(51.7), "the older answer did not move the pin");
     });

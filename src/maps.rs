@@ -661,7 +661,7 @@ async fn apply_plan(hc: &mut HookCtx<'_>, doc: &Doc, params: &Value) -> Result<V
                     scheduled.push(done);
                 }
                 Ok(None) => {
-                    sqlx::query("rollback to savepoint fs_apply; release savepoint fs_apply").execute(&mut **hc.tx).await?;
+                    sqlx::raw_sql("rollback to savepoint fs_apply; release savepoint fs_apply").execute(&mut **hc.tx).await?;
                     changed.push(json!({"work_order": job.0}));
                 }
                 Err(e) => {
