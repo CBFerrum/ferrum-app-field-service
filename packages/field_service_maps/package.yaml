@@ -65,7 +65,9 @@ overlays:
         action:
           name: plan_day
           label: Plan The Day
-          permission: write
+          # Dispatchers read the settings and plan with their own rights on work orders and visits: the handler asks for a dispatcher,
+          # and what it changes it changes as the presser (docs/registry/read-actions.md, class D).
+          permission: read
           hidden: true
           params:
             - {name: date, type: date, label: Day, required: true}
@@ -91,7 +93,9 @@ overlays:
         action:
           name: apply_plan
           label: Apply The Plan
-          permission: write
+          # Dispatchers read the settings and plan with their own rights on work orders and visits: the handler asks for a dispatcher,
+          # and what it changes it changes as the presser (docs/registry/read-actions.md, class D).
+          permission: read
           hidden: true
           params:
             - {name: plan, type: data, label: Plan, required: true}
