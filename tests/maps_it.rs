@@ -110,7 +110,7 @@ impl World {
             self.kit.k.dispatch_outbox_once().await.expect("dispatch");
             let mut tx = self.kit.k.db.tenant_tx(self.shop.ws.tenant).await.expect("a transaction");
             left = sqlx::query_scalar(
-                "select coalesce(string_agg(id || ' ' || topic || ' attempts=' || attempts || ' dead=' || dead || ' avail=' || available_at || ' error=' || coalesce(last_error, '-'), '; '), '') \
+                "select coalesce(string_agg(id::text || ' ' || topic || ' attempts=' || attempts::text || ' dead=' || dead::text || ' avail=' || available_at::text || ' error=' || coalesce(last_error, '-'), '; '), '') \
                  from outbox where tenant_id = $1 and processed_at is null and not dead",
             )
             .bind(self.shop.ws.tenant)
