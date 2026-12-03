@@ -33,6 +33,10 @@ ferrum-app-erp = { git = "https://github.com/CBFerrum/ferrum-app-erp", branch = 
 ferrum-app-maps = { git = "https://github.com/CBFerrum/ferrum-app-maps", branch = "main" }
 # Forms is reached through its operations (`uses` of the connector `field_service_forms`); the tests install it beside this app.
 ferrum-app-forms = { git = "https://github.com/CBFerrum/ferrum-app-forms", branch = "main" }
+# Sign is reached through its operations (`uses` of the connector `field_service_sign`); the tests install it beside this app,
+# with a stand-in PDF service whose pages are made with lopdf.
+ferrum-app-sign = { git = "https://github.com/CBFerrum/ferrum-app-sign", branch = "main" }
+lopdf = { version = "0.45", default-features = false }
 # Customers are told by text through the workspace's text channel: tested with the Telecom app's simulator serving it.
 ferrum-app-telecom = { git = "https://github.com/CBFerrum/ferrum-app-telecom", branch = "main" }
 ferrum-apps = { git = "https://github.com/CBFerrum/Ferrum", branch = "main" }

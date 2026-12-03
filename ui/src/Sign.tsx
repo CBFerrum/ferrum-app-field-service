@@ -3,8 +3,9 @@
 // whatever the screen.
 
 import { type PointerEvent, useCallback, useEffect, useRef, useState } from "react";
-import { Button } from "@ferrum/kit";
-import { t } from "@ferrum/client";
+import { Alert, Button, Field } from "@ferrum/kit";
+import { isolate, t } from "@ferrum/client";
+import { reason, signOff, signOffLink, withdrawSignOff } from "./api";
 
 type Point = [number, number];
 
@@ -123,6 +124,115 @@ export function SignaturePad({ busy, blocked, onSave }: { busy: boolean; /** Why
           {t("Save the signature")}
         </Button>
       </div>
+    </div>
+  );
+}
+
+const POLL_MS = 3000;
+const POLL_FOR_MS = 90_000;
+
+/** The other way to sign (with Sign): the customer signs the work report on this device through Sign, with a certificate.
+ *  The page asks Sign for a request, waits until Sign has sent it, then opens the signing page here; back on the job, the
+ *  work order (read again) says how it ended. Never without a connection. */
+export function WithSign({ id, doc }: { id: string; doc: Record<string, unknown> }) {
+  const status = typeof doc.fss_status === "string" ? doc.fss_status : null;
+  const [who, setWho] = useState("");
+  const [email, setEmail] = useState("");
+  const [checked, setChecked] = useState(false);
+  const [state, setState] = useState<"form" | "preparing" | "late">(status === "Out for Signature" ? "late" : "form");
+  const [refused, setRefused] = useState<string | null>(null);
+  const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+
+  const open = async () => {
+    setState("preparing");
+    const until = Date.now() + POLL_FOR_MS;
+    try {
+      while (Date.now() < until) {
+        const link = await signOffLink(id);
+        if (link.ready && link.url) {
+          window.location.assign(link.url);
+          return;
+        }
+        await new Promise((r) => setTimeout(r, POLL_MS));
+      }
+      setState("late");
+    } catch (e) {
+      setRefused(reason(e));
+      setState("late");
+    }
+  };
+  const start = async () => {
+    setRefused(null);
+    try {
+      await signOff(id, who.trim(), email.trim());
+      await open();
+    } catch (e) {
+      setRefused(reason(e));
+      setState("form");
+    }
+  };
+  const withdraw = async () => {
+    setRefused(null);
+    try {
+      await withdrawSignOff(id);
+      setState("form");
+    } catch (e) {
+      setRefused(reason(e));
+    }
+  };
+
+  if (status === "Signed") {
+    const file = typeof doc.fss_signed_document === "string" ? doc.fss_signed_document : null;
+    return (
+      <div className="fs-signed">
+        <p>{t("Signed by {name}", { name: String(doc.fss_signer ?? doc.signed_by ?? "") })}</p>
+        {file && (
+          <a href={file} target="_blank" rel="noopener noreferrer">
+            {t("Signed work report")}
+          </a>
+        )}
+      </div>
+    );
+  }
+  return (
+    <div className="fs-sign">
+      <h3 className="fs-sec-h">{t("Sign with a certificate (Sign)")}</h3>
+      {status && status !== "Out for Signature" && typeof doc.fss_note === "string" && <Alert tone="warning">{isolate(doc.fss_note)}</Alert>}
+      {refused && <Alert tone="error">{isolate(refused)}</Alert>}
+      {offline ? (
+        <p className="faint">{t("Needs a connection")}</p>
+      ) : state === "preparing" ? (
+        <p className="muted" role="status">
+          {t("Preparing the document…")}
+        </p>
+      ) : state === "late" ? (
+        <>
+          <p className="muted">{t("Sign has not sent the request yet. Try again in a moment.")}</p>
+          <div className="fs-form-actions">
+            <Button size="sm" onClick={() => void open()}>
+              {t("Try again")}
+            </Button>
+            <Button size="sm" variant="danger" onClick={() => void withdraw()}>
+              {t("Withdraw")}
+            </Button>
+          </div>
+        </>
+      ) : (
+        <>
+          <Field label={t("Who signs")} htmlFor="sign-who" required>
+            <input id="sign-who" className="input" autoComplete="off" value={who} onChange={(e) => setWho(e.target.value)} />
+          </Field>
+          <Field label={t("Their email")} htmlFor="sign-email">
+            <input id="sign-email" className="input" type="email" autoComplete="off" value={email} onChange={(e) => setEmail(e.target.value)} />
+          </Field>
+          <label className="fs-check">
+            <input type="checkbox" checked={checked} onChange={(e) => setChecked(e.target.checked)} /> {t("I checked who is signing")}
+          </label>
+          <Button variant="primary" disabled={!who.trim() || !checked} onClick={() => void start()}>
+            {t("Start")}
+          </Button>
+        </>
+      )}
     </div>
   );
 }

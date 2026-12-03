@@ -11,7 +11,7 @@ import { reason } from "./api";
 import { fitWithin, isImage } from "./job";
 import { blobStore, type Step, unreachable, waiting } from "./offline";
 import { type Ctx } from "./Sections";
-import { SignaturePad } from "./Sign";
+import { SignaturePad, WithSign } from "./Sign";
 import { clock, dayLabel, dayOf } from "./time";
 
 interface Attachment {
@@ -268,7 +268,9 @@ export function Signoff({ ctx }: { ctx: Ctx }) {
           <SignaturePad busy={busy} blocked={name.trim() ? undefined : t("Write who is signing first")} onSave={(png) => void sign(png)} />
         </div>
       )}
-      {!signature && !ctx.editable && <p className="muted">{t("The customer did not sign.")}</p>}
+      {/* With the connector with Sign (its fields are on the job): a certificate in person, beside the drawn signature. */}
+      {"fss_status" in ctx.doc && (ctx.editable || ctx.doc.fss_status === "Signed") && <WithSign id={ctx.id} doc={ctx.doc} />}
+      {!signature && !ctx.editable && ctx.doc.fss_status !== "Signed" && <p className="muted">{t("The customer did not sign.")}</p>}
     </section>
   );
 }

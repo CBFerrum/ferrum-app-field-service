@@ -138,3 +138,20 @@ export const applyPlan = (settings: string, plan: string) =>
 /** Opens the job's inspection form (Forms): its one link, made on the first press and the same after. */
 export const openInspection = (workOrder: string) =>
   api.post<{ link: string; opened: boolean }>(docPath("ServiceWorkOrder", workOrder, "actions", "open_inspection"), {}, { idempotencyKey: `inspection:${crypto.randomUUID()}` });
+
+/** The customer's sign-off through Sign (with Sign): a request for the work report, signed in person on this device. */
+export const signOff = (workOrder: string, signer: string, email?: string) =>
+  api.post<{ sign_request: string; sign_off: string }>(
+    docPath("ServiceWorkOrder", workOrder, "actions", "sign_off"),
+    { signer_name: signer, signer_email: email || undefined },
+    { idempotencyKey: `signoff:${crypto.randomUUID()}` },
+  );
+
+/** The signing page, once Sign has sent the request (`ready` false until then). The host says they checked who signs. */
+export const signOffLink = (workOrder: string) =>
+  api.post<{ ready: boolean; url: string | null; expires_at: string | null }>(docPath("ServiceWorkOrder", workOrder, "actions", "sign_off_link"), { checked_identity: true }, {
+    idempotencyKey: `signoff-link:${crypto.randomUUID()}`,
+  });
+
+export const withdrawSignOff = (workOrder: string) =>
+  api.post<{ sign_off: string }>(docPath("ServiceWorkOrder", workOrder, "actions", "withdraw_sign_off"), {}, { idempotencyKey: `signoff-void:${crypto.randomUUID()}` });

@@ -203,3 +203,26 @@ messages:
         email:
           subject: "Your service request"
           body: "<p>We are sorry: your service request {{ doc.number }} ({{ doc.subject }}) cannot be taken on.</p><p>{{ doc.rejection_reason }}</p>"
+
+# The work report a customer signs (Sign, through field_service_sign) or is given: what the portal role may see, no price,
+# no cost, no work notes. Any member who reads the work order may make it with the platform's document action.
+documents:
+  - key: field_service.work_report
+    label: Work report (for the customer)
+    entity: ServiceWorkOrder
+    output: page
+    languages:
+      en:
+        body: |
+          <!doctype html>
+          <html><head><meta charset="utf-8"><title>Work report {{ doc.number }}</title>
+          <style>body{font:13px/1.5 system-ui,-apple-system,Segoe UI,sans-serif;color:#111;margin:32px} h1{font-size:20px;margin:0 0 16px}
+           table{border-collapse:collapse;width:100%;margin:8px 0 16px} th,td{border-bottom:1px solid #ddd;padding:4px 8px;text-align:left} .muted{color:#666}</style></head><body>
+          <h1>Work report {{ doc.number }}</h1>
+          <p>{{ doc.customer_name }}{% if doc.contact_name %}, {{ doc.contact_name }}{% endif %}<br><span class="muted">{{ doc.site_address }}</span></p>
+          <p>{{ doc.work_type }}{% if doc.description %}: {{ doc.description }}{% endif %}</p>
+          {% if doc.checklist %}<table><tr><th>Checked</th><th>Done</th></tr>{% for r in doc.checklist %}<tr><td>{{ r.task }}</td><td>{% if r.done %}Yes{% else %}No{% endif %}</td></tr>{% endfor %}</table>{% endif %}
+          {% if doc.parts %}<table><tr><th>Part</th><th>Quantity</th></tr>{% for r in doc.parts %}<tr><td>{{ r.item_name }}</td><td>{{ r.qty }}</td></tr>{% endfor %}</table>{% endif %}
+          {% if doc.tasks %}<table><tr><th>Work</th><th>Quantity</th></tr>{% for r in doc.tasks %}<tr><td>{{ r.task_name }}</td><td>{{ r.qty }}</td></tr>{% endfor %}</table>{% endif %}
+          <p class="muted">Labour: {{ doc.labour_hours }} h</p>
+          </body></html>

@@ -414,7 +414,9 @@ impl DocHook for WorkOrderHook {
                 }
             }
         }
-        if settings.require_signature {
+        // Signed through Sign (the connector): the sealed PDF stands for the drawn signature, and Sign's event wrote signed_by.
+        let through_sign = s(doc, "fss_status") == Some("Signed");
+        if settings.require_signature && !through_sign {
             if s(doc, "customer_signature").is_none() {
                 errors.push(FieldError::new("customer_signature", "the customer's signature is required to complete the work order"));
             }

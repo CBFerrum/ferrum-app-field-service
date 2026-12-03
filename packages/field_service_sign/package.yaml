@@ -1,0 +1,63 @@
+package: field_service_sign
+version: 0.1.0
+label: Field Service and Sign
+description: "The customer signs the work report on the technician's device through Sign; the sealed PDF and its certificate are kept on the work order, and stand for the drawn signature."
+depends: [field_service, sign]
+field_prefix: fss_
+# Sign's operations this connector calls (src/signoff.rs): a request for the work report, its state, the in-person link, and its withdrawal.
+uses:
+  - {capability: sign.sign_request.create, version: ">=0.3.4, <1"}
+  - {capability: sign.sign_request.read, version: ">=0.3.4, <1"}
+  - {capability: sign.sign_request.signing_link, version: ">=0.3.4, <1"}
+  - {capability: sign.sign_request.void, version: ">=0.3.4, <1"}
+
+overlays:
+  - entity: ServiceWorkOrder
+    ops:
+      - {op: add_field, column: true, field: {name: fss_request, type: link, to: SignRequest, label: Signature Request, read_only: true, no_copy: true}}
+      - {op: add_field, column: true, field: {name: fss_status, type: select, options: [Out for Signature, Signed, Declined, Expired, Voided, Failed], label: Sign-Off, read_only: true, no_copy: true, in_filter: true}}
+      - {op: add_field, column: true, field: {name: fss_signer, type: data, max_length: 140, label: Signer, read_only: true, no_copy: true}}
+      - {op: add_field, column: true, field: {name: fss_note, type: text, label: Sign-Off Note, read_only: true, no_copy: true, description: "Why a request ended without a signature, as Sign said"}}
+      - {op: add_field, column: true, field: {name: fss_signed_document, type: attach, label: Signed Work Report, read_only: true, no_copy: true}}
+      - op: add_action
+        action:
+          name: sign_off
+          label: Customer Sign-Off
+          docstatus: [0]
+          permission: write
+          condition: "doc.status == 'On Site' && doc.fss_status != 'Out for Signature' && doc.fss_status != 'Signed'"
+          params:
+            - {name: signer_name, type: data, label: Who Signs, required: true}
+            - {name: signer_email, type: email, label: Their Email, description: "Empty: the work order's contact email. They get the signed copy there"}
+          contract:
+            effect: transactional_action
+            returns: {type: object, properties: {sign_request: {type: string, format: uuid, "x-ferrum-link": SignRequest}, sign_off: {type: string}}}
+            completion: "A signature request for the work report exists in Sign for that person to sign in person, once per attempt; nothing is mailed to them to sign. Sign makes it ready within the minute: ask sign_off_link for the page"
+            agent: {money: false, destructive: false, decides: true}
+      - op: add_action
+        action:
+          name: sign_off_link
+          label: Open the Signing Page
+          docstatus: [0]
+          permission: write
+          condition: "doc.fss_status == 'Out for Signature'"
+          params:
+            - {name: checked_identity, type: check, label: I Checked Who Is Signing, required: true}
+          contract:
+            effect: transactional_action
+            retention_days: 1
+            returns: {type: object, properties: {ready: {type: boolean}, url: {type: ["string", "null"]}, expires_at: {type: ["string", "null"]}}}
+            completion: "ready false: Sign has not sent the request yet, ask again in a few seconds. ready true: the URL opens the customer's signing page on this device for 15 minutes, hosted by the caller, who said they checked who signs"
+            agent: {money: false, destructive: false, decides: true}
+      - op: add_action
+        action:
+          name: withdraw_sign_off
+          label: Withdraw the Sign-Off
+          docstatus: [0]
+          permission: write
+          condition: "doc.fss_status == 'Out for Signature'"
+          contract:
+            effect: transactional_action
+            returns: {type: object, properties: {sign_off: {type: string}}}
+            completion: "Sign was asked to void the request; the work order says Voided when Sign's event arrives, and a new sign-off can start"
+            agent: {money: false, destructive: true, decides: false}

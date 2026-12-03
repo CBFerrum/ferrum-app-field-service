@@ -26,6 +26,7 @@ mod notify;
 mod reports;
 mod request;
 mod setup;
+mod signoff;
 mod site;
 mod timeoff;
 mod work_order;
@@ -68,6 +69,10 @@ pub fn register(hooks: &mut HookRegistry) {
     hooks.scoped(&[inspection::PACKAGE.to_string()], |h| {
         h.register("ServiceWorkOrder", Arc::new(inspection::Inspect)).add_event_sink(Arc::new(inspection::Readings));
     });
+    // The connector with Sign: only where Field Service and Sign is installed.
+    hooks.scoped(&[signoff::PACKAGE.to_string()], |h| {
+        h.register("ServiceWorkOrder", Arc::new(signoff::SignOff)).add_event_sink(Arc::new(signoff::SignEvents));
+    });
 }
 
 /// The manifest of the connector app with Maps (`connectors/maps/app.yaml`): its package is `field_service_maps`, its
@@ -76,6 +81,9 @@ pub const CONNECTOR_MANIFEST: &str = include_str!("../connectors/maps/app.yaml")
 
 /// The manifest of the connector app with Forms (`connectors/forms/app.yaml`): its package is `field_service_forms`.
 pub const FORMS_CONNECTOR_MANIFEST: &str = include_str!("../connectors/forms/app.yaml");
+
+/// The manifest of the connector app with Sign (`connectors/sign/app.yaml`): its package is `field_service_sign`.
+pub const SIGN_CONNECTOR_MANIFEST: &str = include_str!("../connectors/sign/app.yaml");
 
 /// This app's reports.
 pub fn reports() -> Vec<Arc<dyn ReportSource>> {
