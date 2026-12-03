@@ -100,7 +100,30 @@ impl World {
     /// Maps' jobs run, then the events they told delivered (the connector's sink answers them).
     async fn settle(&self) {
         run_jobs(&self.kit.k).await;
-        self.shop.ws.drain().await;
+        self.deliver().await;
+    }
+
+    /// Events delivered until none of the workspace's waits; if one does not go, what the table says of it is the failure.
+    async fn deliver(&self) {
+        let mut left = String::new();
+        for _ in 0..400 {
+            self.kit.k.dispatch_outbox_once().await.expect("dispatch");
+            let mut tx = self.kit.k.db.tenant_tx(self.shop.ws.tenant).await.expect("a transaction");
+            left = sqlx::query_scalar(
+                "select coalesce(string_agg(id || ' ' || topic || ' attempts=' || attempts || ' dead=' || dead || ' avail=' || available_at || ' error=' || coalesce(last_error, '-'), '; '), '') \
+                 from outbox where tenant_id = $1 and processed_at is null and not dead",
+            )
+            .bind(self.shop.ws.tenant)
+            .fetch_one(&mut *tx)
+            .await
+            .expect("what is left");
+            tx.commit().await.expect("commit");
+            if left.is_empty() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        panic!("events not delivered: {left}");
     }
 
     async fn located(&self, entity: &str, id: Uuid) -> (Value, Option<f64>, Option<f64>) {
@@ -256,7 +279,7 @@ fn a_stale_geocode_does_not_overwrite_a_newer_address() {
                 stale,
             )
             .await;
-        w.shop.ws.drain().await;
+        w.deliver().await;
         assert_eq!(w.located("ServiceWorkOrder", wo).await.1, Some(51.7), "the older answer did not move the pin");
     });
 }
@@ -551,7 +574,7 @@ fn start_travel_opens_a_share_and_the_email_carries_the_link() {
         assert_eq!(shares().await, 1);
         // Maps' upkeep tells an arrival time; it lands on the appointment and on the customer's tracking page.
         ferrum_app_maps::maintenance(&w.kit.k, w.shop.ws.tenant).await.expect("Maps' upkeep");
-        w.shop.ws.drain().await;
+        w.deliver().await;
         let a = w.shop.get("ServiceAppointment", appt).await;
         assert!(a["fsm_eta"].is_string() && a["fsm_eta_source"].is_string(), "{a:?}");
         // Arriving ends the share: its link opens nothing any more.

@@ -406,9 +406,9 @@ Compared with Salesforce Field Service, ServiceTitan, Microsoft Dynamics 365 Fie
 | Checklist, parts, labour, expenses, signature on a job | ✅ | ✅ | ✅ | ✅ | 🟡 | ✅ |
 | Drag-and-drop dispatch board | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Technician ranking by skill, territory, hours and travel | ✅ | ✅ | ✅ | ✅ | 🟡 | 🟡 |
-| Auto-scheduling and route optimisation | ❌ | ✅ | ✅ | ✅ | 🟡 | ❌ |
-| Map of jobs and technicians | ❌ | ✅ | ✅ | ✅ | ✅ | 🟡 |
-| Live technician location and ETA | ❌ | ✅ | ✅ | 🟡 | ✅ | ❌ |
+| Auto-scheduling and route optimisation | 🟡 | ✅ | ✅ | ✅ | 🟡 | ❌ |
+| Map of jobs and technicians | 🟡 | ✅ | ✅ | ✅ | ✅ | 🟡 |
+| Live technician location and ETA | 🟡 | ✅ | ✅ | 🟡 | ✅ | ❌ |
 | Works offline on a phone | ✅ | ✅ | 🟡 | ✅ | 🟡 | 🟡 |
 | Native mobile app | ❌¹ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | SLA targets with breach flags | ✅² | ✅ | ❌ | ✅ | ❌ | ❌ |
@@ -487,13 +487,13 @@ Compared with Salesforce Field Service, ServiceTitan, Microsoft Dynamics 365 Fie
 - [ ] **Take payment on site** (card, pay link or deposit) through a payment provider.
 - [ ] **Job types** with default duration, skills, checklist, priority and price.
 - [ ] **Reminders before the visit** and an SMS channel.
-- [ ] **Map of jobs and technicians**, with road travel time.
+- [x] **Map of jobs and technicians** (0.8.0, with Maps; road travel time where a router is set up, else estimated).
 
 ### 🔭 Later
 
 **Scheduling**
-- [ ] Auto-scheduling and route optimisation for a whole day.
-- [ ] Live technician location, arrival by geofence and an ETA on the tracking page.
+- [x] Auto-scheduling and route optimisation for a day (0.8.0, with Maps: a proposal a dispatcher applies). A whole week and a re-plan while the day runs are not done.
+- [ ] Arrival by geofence. (Live location while the technician's page is open, and an ETA on the tracking page, shipped in 0.8.0 with Maps; nothing is sent with the page closed.)
 - [ ] Online booking where the customer picks an open slot.
 
 **Jobs**

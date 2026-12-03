@@ -12,7 +12,7 @@ Needs Field Service 0.7.0's platform. A **connector app with Maps**, `field-serv
 
 **Screens.** The board has a Map and a Plan the day beside the lanes (only where it has `positions`), the technician's day a sharing switch that shows the consent text first, and a phone keeps its positions while it has no connection (a day old is dropped; Maps saying off stops the watching). Arabic and Hindi complete.
 
-Registry rows the platform pin needs (`docs/registry/read-actions.md`): `field_service_maps.technician.share_location` (A: the presser's own), `field_service_maps.field_service_settings.plan_day` and `.apply_plan` (D: the handler asks for a dispatcher, and what it changes it changes as the presser).
+Registry rows the platform pin needs (`docs/registry/read-actions.md`, actions declared `permission: read` that are not read-only): `share_location` on Technician (A: the presser's own part; test `only_the_technician_switches_their_sharing`), `plan_day` and `apply_plan` on Field Service Settings (D: the handler asks for a dispatcher, and what it changes it changes as the presser; test `only_a_dispatcher_plans_and_applies`). A Dispatcher may read but not write the settings, so these cannot ask for write.
 
 ## 0.7.0
 
