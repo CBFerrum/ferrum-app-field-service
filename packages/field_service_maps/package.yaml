@@ -49,6 +49,7 @@ overlays:
             - {name: "on", type: check, label: Share, required: true}
             - {name: consent_version, type: int, label: Consent Text Read, description: "The version of Maps' consent text the person read; required to switch on"}
           contract:
+            agent: {money: false, destructive: false, decides: false}
             effect: transactional_action
             returns: {type: object, properties: {sharing: {type: string}, sharing_until: {type: [string, "null"]}}}
             completion: "The technician's own phone shares its position until sharing_until, or stops sharing with the latest position blanked, committed with this receipt"
@@ -73,6 +74,7 @@ overlays:
             - {name: date, type: date, label: Day, required: true}
             - {name: territory, type: link, to: ServiceTerritory, label: Territory, description: "Left empty, every territory"}
           contract:
+            agent: {money: false, destructive: false, decides: false}
             effect: transactional_action
             returns: {type: object, properties: {plan: {type: string, format: uuid}, skipped: {type: array}, jobs: {type: integer}, technicians: {type: integer}}}
             completion: "A route plan for the day's unplanned work orders and available technicians is queued with Maps, committed with this receipt; the answer comes later, in plan_result"
@@ -100,6 +102,7 @@ overlays:
           params:
             - {name: plan, type: data, label: Plan, required: true}
           contract:
+            agent: {money: false, destructive: false, decides: false}
             effect: transactional_action
             returns: {type: object, properties: {scheduled: {type: array}, conflicts: {type: array}, changed: {type: array}, unassigned: {type: array}}}
             completion: "Each placed work order is scheduled as a visit of its own, those changed since the plan or in conflict left alone and told, committed with this receipt"

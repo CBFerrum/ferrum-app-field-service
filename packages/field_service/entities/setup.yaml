@@ -71,6 +71,7 @@
   label: Resource
   label_plural: Resources
   kind: master
+  agent: {money: false, decides: false, sends: false}
   module: field_service
   title_field: resource_name
   description: "A vehicle, a tool or anything else a visit needs and only one visit can have at a time."
@@ -123,6 +124,7 @@
   label: Time Off
   label_plural: Time Off
   kind: master
+  agent: {money: false, decides: false, sends: false}
   module: field_service
   title_field: technician_name
   owner_fields: [user_email]
@@ -161,6 +163,7 @@
   label: Price Book Task
   label_plural: Price Book
   kind: master
+  agent: {money: false, decides: false, sends: false}
   module: field_service
   title_field: task_name
   description: "A piece of work with a fixed price: what a job lists when it is done, and what the customer is invoiced for it."

@@ -305,6 +305,7 @@
         - {name: notes, type: text, label: Notes}
         - {name: resources, type: data, label: Resources, description: "The resources the visit needs: their ids separated by commas"}
       contract:
+        agent: {money: false, destructive: false, decides: false}
         effect: transactional_action
         returns:
           type: object
@@ -404,6 +405,7 @@
         - {name: reason, type: select, label: Reason, required: true, options: [Waiting for Customer, Waiting for Parts, Other]}
         - {name: note, type: data, label: Note}
       contract:
+        agent: {money: false, destructive: false, decides: false}
         effect: transactional_action
         compensate_with: resume
         returns: {type: object, properties: {on_hold: {type: boolean}, sla_status: {type: [string, "null"]}}}
@@ -414,6 +416,7 @@
       permission: write
       condition: "doc.on_hold == true"
       contract:
+        agent: {money: false, destructive: false, decides: false}
         effect: transactional_action
         returns: {type: object, properties: {on_hold: {type: boolean}, sla_status: {type: [string, "null"]}, response_due: {type: [string, "null"]}, resolution_due: {type: [string, "null"]}}}
         completion: "The hold ends now and the deadlines still running are moved on by the time it lasted, counted on the work order's calendar"
@@ -429,6 +432,7 @@
         - {name: work_type, type: select, label: Work Type, options: [Repair, Installation, Maintenance, Inspection], description: "Left empty, this job's"}
         - {name: priority, type: select, label: Priority, options: [Low, Medium, High, Urgent], description: "Left empty, this job's"}
       contract:
+        agent: {money: false, destructive: false, decides: false}
         effect: transactional_action
         returns:
           type: object
