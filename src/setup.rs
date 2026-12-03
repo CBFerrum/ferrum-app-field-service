@@ -28,6 +28,8 @@ pub struct Settings {
     pub require_signature: bool,
     pub auto_invoice: bool,
     pub notify_customer: bool,
+    /// How long before a visit's start its customer is reminded (0: no reminder).
+    pub reminder_hours: i64,
     pub public_requests: bool,
     pub tracking_days: i64,
     /// priority → (response hours, resolution hours)
@@ -65,6 +67,7 @@ impl Settings {
             require_signature: flag("require_signature", true),
             auto_invoice: flag("auto_invoice", false),
             notify_customer: flag("notify_customer", true),
+            reminder_hours: doc.get("reminder_hours").and_then(Value::as_i64).unwrap_or(24).clamp(0, 168),
             public_requests: flag("public_requests", false),
             tracking_days: int("tracking_link_days", 30),
             sla: rows(doc, "sla_targets")

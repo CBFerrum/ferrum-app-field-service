@@ -551,7 +551,27 @@ async fn scenario() {
     let early = alice_u.try_act("ServiceWorkOrder", wo1, "start_travel", json!({})).await;
     assert!(early.is_err(), "travel starts after dispatch: {early:?}");
     let sent = d.act("ServiceWorkOrder", wo1, "dispatch", json!({})).await;
-    assert_eq!((sent["status"].clone(), sent["customer_emailed"].clone()), (json!("Dispatched"), json!(false)), "without the Mail app nobody is emailed");
+    assert_eq!(
+        (sent["status"].clone(), sent["customer_emailed"].clone()),
+        (json!("Dispatched"), json!(true)),
+        "the customer is told through the platform's messages"
+    );
+    let told = |template: &'static str, record: Uuid| {
+        let k = k.clone();
+        async move {
+            let mut tx = k.db.tenant_tx(tenant).await.unwrap();
+            let n: i64 = sqlx::query_scalar("select count(*) from message_send where tenant_id = $1 and template = $2 and record_id = $3")
+                .bind(tenant)
+                .bind(template)
+                .bind(record)
+                .fetch_one(&mut *tx)
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            n
+        }
+    };
+    assert_eq!(told("field_service.visit_scheduled", wo1).await, 1, "one message_send of the template, not a Communication");
     let alice_notes = admin.notifications(alice_u.ctx.user).await;
     assert!(alice_notes.iter().any(|t| t.contains("dispatched to you")), "{alice_notes:?}");
     assert_eq!(alice_u.act("ServiceWorkOrder", wo1, "start_travel", json!({})).await["status"], json!("En Route"));
@@ -1084,7 +1104,8 @@ async fn scenario() {
     assert_eq!(body(&follow(token.clone()).await.expect("track"))["visit"]["status"], json!("Invoiced"));
     // A record page's dialog says "Yes", and the page shows the message with the link.
     let link = d.act("ServiceRequest", req_id, "tracking_link", json!({"send": "Yes"})).await;
-    assert_eq!(link["emailed"], json!(false), "without the Mail app the link is returned to copy");
+    assert_eq!(link["emailed"], json!(true), "the link is sent by the platform's messages and returned to copy");
+    assert_eq!(told("field_service.request_tracking", req_id).await, 1);
     assert!(link["path"].as_str().unwrap().contains("/track/"));
     assert!(link["message"].as_str().unwrap().starts_with("The tracking link works until ") && link["message"].as_str().unwrap().contains("/track/"), "{link}");
     // What the record pages can give, the actions ask for; what needs a time is the dispatch board's.

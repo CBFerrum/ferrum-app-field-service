@@ -76,7 +76,7 @@ pub fn reports() -> Vec<Arc<dyn ReportSource>> {
 
 /// One workspace's upkeep, which the platform runs about once a minute where Field Service is installed, on whichever
 /// replica is free, and may run again: makes the notices the workspace starts with (once), creates the work orders of due contract visits (once per visit), expires ended
-/// contracts and refreshes the SLA verdicts of open work orders.
+/// contracts, reminds customers of their coming visits (once per visit) and refreshes the SLA verdicts of open work orders.
 pub async fn maintenance(k: &Kernel, tenant: Uuid) -> Result<()> {
     let res = async {
         let schema = k.registry.schema(tenant).await?;
@@ -84,9 +84,10 @@ pub async fn maintenance(k: &Kernel, tenant: Uuid) -> Result<()> {
         setup::ensure_defaults(k, &ctx).await?;
         let generated = contract::generate_due(k, &ctx).await?;
         let expired = contract::expire(k, &ctx).await?;
+        let reminded = appointment::remind_due(k, &ctx).await?;
         let refreshed = work_order::refresh_slas(k, &ctx).await?;
-        if generated + expired + refreshed > 0 {
-            tracing::info!(%tenant, generated, expired, refreshed, "field service maintenance");
+        if generated + expired + reminded + refreshed > 0 {
+            tracing::info!(%tenant, generated, expired, reminded, refreshed, "field service maintenance");
         }
         Ok::<_, Error>(())
     }

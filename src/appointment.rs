@@ -192,6 +192,10 @@ impl DocHook for AppointmentHook {
     async fn before_validate(&self, hc: &mut HookCtx<'_>, doc: &mut Doc) -> Result<()> {
         let old = stored(hc, doc).await?;
         if let Some(o) = &old {
+            // A moved visit is reminded again.
+            if o.get("scheduled_start") != doc.get("scheduled_start") {
+                doc.insert("reminder_sent_at".into(), Value::Null);
+            }
             if o.get("work_order") != doc.get("work_order") {
                 return Err(Error::field("work_order", "cannot change; cancel this appointment and schedule the other work order"));
             }
@@ -538,26 +542,16 @@ pub async fn advance(hc: &mut HookCtx<'_>, wo: &Doc, to: &str, params: &Value) -
         "Dispatched" => {
             let title = format!("{} dispatched to you: {when}", label(&fresh));
             notify::emails(hc.tx, hc.ctx.tenant, &emails(&appt), &title, "ServiceWorkOrder", wo_id).await?;
-            let first: Vec<String> = rows(&appt, "technicians").iter().filter_map(|r| s(r, "technician_name").map(first_name)).collect();
-            let message =
-                format!("Your service visit is scheduled for {when} with {}.", if first.is_empty() { "our technician".into() } else { first.join(" and ") });
-            emailed = tell_customer(hc.kernel, hc.ctx, hc.tx, &fresh, "Your service visit is scheduled", &message, None).await?;
+            let values = json!({"when": when, "technicians": crew_names(&appt)});
+            emailed = tell_customer(hc.kernel, hc.ctx, hc.tx, &fresh, "field_service.visit_scheduled", values).await?;
         }
         // Not "on the way now" for setting off a phone sent long after.
         "En Route" if held.is_none_or(|t| t > Utc::now() - Duration::minutes(5)) => {
             let who = rows(&appt, "technicians").iter().find_map(|r| s(r, "technician_name").map(first_name)).unwrap_or_else(|| "Your technician".into());
             // With Maps and a technician who shares their position, the customer is given a link to follow them.
             let follow = crate::maps::share_for(hc.kernel, hc.ctx, hc.tx, &appt, &fresh).await;
-            emailed = tell_customer(
-                hc.kernel,
-                hc.ctx,
-                hc.tx,
-                &fresh,
-                "Your technician is on the way",
-                &format!("{who} is on the way to you now."),
-                follow.as_deref(),
-            )
-            .await?;
+            let values = json!({"technician": who, "follow_link": follow.unwrap_or_default()});
+            emailed = tell_customer(hc.kernel, hc.ctx, hc.tx, &fresh, "field_service.on_the_way", values).await?;
         }
         "On Site" => crate::maps::arrived(hc.kernel, hc.ctx, hc.tx, appt_id).await,
         _ => {}
@@ -570,11 +564,18 @@ pub fn first_name(full: &str) -> String {
     full.split_whitespace().next().unwrap_or_default().to_string()
 }
 
-/// Emails the work order's contact (or its request's, or the customer's) when the settings say
-/// so and the Mail app is installed, with a tracking link when the job came from a request.
-async fn tell_customer(k: &Kernel, ctx: &Ctx, tx: &mut Tx, wo: &Doc, subject: &str, message: &str, follow: Option<&str>) -> Result<bool> {
+/// The crew of a visit as its customer sees them: first names joined with "and", or "our technician".
+fn crew_names(appt: &Doc) -> String {
+    let first: Vec<String> = rows(appt, "technicians").iter().filter_map(|r| s(r, "technician_name").map(first_name)).collect();
+    if first.is_empty() { "our technician".into() } else { first.join(" and ") }
+}
+
+/// Tells the work order's customer with the package's template `template` when the settings say so: by e-mail to the work
+/// order's contact (or its request's, or the customer's), and by text to the number given for this job (the work order's or
+/// its request's; never the customer master's). `values` gets the request's tracking link (empty without a request).
+pub(crate) async fn tell_customer(k: &Kernel, ctx: &Ctx, tx: &mut Tx, wo: &Doc, template: &str, mut values: Value) -> Result<bool> {
     let settings = Settings::load(k, ctx, tx).await?;
-    if !settings.notify_customer || !ctx.schema.packages.iter().any(|p| p == "comms") {
+    if !settings.notify_customer {
         return Ok(false);
     }
     let request = match id(wo, "service_request") {
@@ -585,24 +586,83 @@ async fn tell_customer(k: &Kernel, ctx: &Ctx, tx: &mut Tx, wo: &Doc, subject: &s
         Some(c) => linked(k, ctx, tx, "Customer", c).await?,
         None => None,
     };
-    let to = s(wo, "contact_email")
+    let email = s(wo, "contact_email")
         .or_else(|| request.as_ref().and_then(|r| s(r, "contact_email")))
         .or_else(|| customer.as_ref().and_then(|c| s(c, "email")))
         .map(str::to_string);
-    let Some(to) = to else { return Ok(false) };
-    let link = match request.as_ref().and_then(|r| id(r, "id")) {
-        Some(r) => crate::request::tracking_link(k, ctx, tx, r, settings.tracking_days).await?.1,
-        None => None,
-    };
-    let mut html = format!("<p>{}</p><p>Reference: {}</p>", notify::escape(message), notify::escape(s(wo, "number").unwrap_or_default()));
-    if let Some(url) = link {
-        html.push_str(&format!("<p><a href=\"{u}\">Follow your service visit</a></p>", u = notify::escape(&url)));
+    let phone = s(wo, "contact_phone").or_else(|| request.as_ref().and_then(|r| s(r, "contact_phone"))).map(str::to_string);
+    let to = notify::Reach { email, phone };
+    if to.email.is_none() && to.phone.is_none() {
+        return Ok(false);
     }
-    if let Some(url) = follow {
-        html.push_str(&format!("<p><a href=\"{u}\">Follow your technician</a></p>", u = notify::escape(url)));
+    let link = match request.as_ref().and_then(|r| id(r, "id")) {
+        Some(r) => {
+            let (path, url, _) = crate::request::tracking_link(k, ctx, tx, r, settings.tracking_days).await?;
+            url.unwrap_or(path)
+        }
+        None => String::new(),
+    };
+    if let Some(v) = values.as_object_mut() {
+        v.insert("tracking_link".into(), json!(link));
     }
     let wo_id = id(wo, "id").ok_or_else(|| Error::internal("work order without id"))?;
-    notify::email_customer(k, ctx, tx, &to, subject, &html, ("ServiceWorkOrder", wo_id)).await
+    notify::customer(k, ctx, tx, template, "ServiceWorkOrder", wo_id, &to, values).await
+}
+
+/// Reminds the customers of visits starting within the settings' `reminder_hours`, once per visit (a moved visit is
+/// reminded again: `before_validate` clears `reminder_sent_at`). Each visit in a transaction of its own, under its row
+/// lock; one that cannot be reached is marked too, so it is not tried every minute. Returns how many were taken.
+pub async fn remind_due(k: &Kernel, ctx: &Ctx) -> Result<usize> {
+    let due: Vec<Uuid> = {
+        let mut tx = k.db.tenant_tx(ctx.tenant).await?;
+        let settings = Settings::load(k, ctx, &mut tx).await?;
+        if !settings.notify_customer || settings.reminder_hours == 0 {
+            return Ok(0);
+        }
+        let due = sqlx::query_scalar(
+            "select id from e_service_appointment where tenant_id = $1 and status in ('Scheduled', 'Dispatched') and reminder_sent_at is null \
+             and scheduled_start > now() and scheduled_start <= now() + make_interval(hours => $2::int) order by scheduled_start, id limit 200",
+        )
+        .bind(ctx.tenant)
+        .bind(settings.reminder_hours as i32)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        due
+    };
+    let mut taken = 0;
+    for appt in due {
+        match remind_one(k, ctx, appt).await {
+            Ok(true) => taken += 1,
+            Ok(false) => {}
+            Err(e) => tracing::warn!(tenant = %ctx.tenant, appointment = %appt, "visit reminder failed: {e}"),
+        }
+    }
+    Ok(taken)
+}
+
+async fn remind_one(k: &Kernel, ctx: &Ctx, appt_id: Uuid) -> Result<bool> {
+    let mut tx = k.db.tenant_tx(ctx.tenant).await?;
+    let settings = Settings::load(k, ctx, &mut tx).await?;
+    let appt = k.get_tx(ctx, &mut tx, "ServiceAppointment", appt_id, true).await?;
+    let now = Utc::now();
+    // Checked again under the lock: another run, a move or a dispatch may have come first.
+    let due = matches!(s(&appt, "status"), Some("Scheduled" | "Dispatched"))
+        && s(&appt, "reminder_sent_at").is_none()
+        && ts(&appt, "scheduled_start").is_some_and(|st| st > now && st <= now + Duration::hours(settings.reminder_hours));
+    if !due {
+        return Ok(false);
+    }
+    if let Some(w) = id(&appt, "work_order") {
+        let wo = get(k, ctx, &mut tx, "ServiceWorkOrder", w).await?;
+        let values = json!({"when": window_of(ctx, &appt), "technicians": crew_names(&appt)});
+        tell_customer(k, ctx, &mut tx, &wo, "field_service.visit_reminder", values).await?;
+    }
+    let mut stamp = Doc::new();
+    stamp.insert("reminder_sent_at".into(), ts_value(now));
+    k.set_values_tx(&sys(ctx), &mut tx, "ServiceAppointment", appt_id, stamp).await?;
+    tx.commit().await?;
+    Ok(true)
 }
 
 /// On completion the visit on site ends now; other visits still planned are no longer needed.

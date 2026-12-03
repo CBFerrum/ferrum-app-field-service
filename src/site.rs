@@ -142,13 +142,8 @@ async fn public_request(k: &Kernel, req: &SiteRequest) -> Result<SiteResponse> {
     let number = s(&created, "number").unwrap_or_default().to_string();
     if settings.notify_customer {
         let link = url.clone().unwrap_or_else(|| path.clone());
-        let html = format!(
-            "<p>Thank you, we received your service request {} ({}).</p><p><a href=\"{l}\">Follow it here</a>.</p>",
-            notify::escape(&number),
-            notify::escape(subject.as_deref().unwrap_or_default()),
-            l = notify::escape(&link)
-        );
-        notify::email_customer(k, &ctx, &mut tx, &email, &format!("Service request {number} received"), &html, ("ServiceRequest", rid)).await?;
+        let to = notify::Reach { email: Some(email.clone()), phone: phone.clone() };
+        notify::customer(k, &ctx, &mut tx, "field_service.request_received", "ServiceRequest", rid, &to, json!({"tracking_link": link})).await?;
     }
     tx.commit().await?;
     Ok(SiteResponse::json(

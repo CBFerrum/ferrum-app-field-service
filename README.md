@@ -387,7 +387,7 @@ Reports: six, listed under Features. Print formats: none ship. Scheduled jobs: c
 | **ERP** | Customers, items, warehouses, stock entries, price lists, taxes and sales invoices | ERP installed (comes with Field Service) |
 | **Helpdesk** | A ticket becomes a request, copying customer, contact, priority and equipment by serial number | Helpdesk installed (optional) |
 | **Maps** | The connector app `field-service-maps`: job sites found on the map, the day planned into routes, technicians' positions shared with their consent, the customer's link and arrival time | Maps >= 0.1 installed (optional); `tests/maps_it.rs` |
-| **Mail** | Confirmations, visit window, on-the-way and tracking emails | Mail app and its public URL (optional) |
+| **Messages** | Confirmations, visit window, reminder, on-the-way, done and tracking messages by e-mail and text, as templates | The platform's messages; a text channel (Telecom or a provider) for texts; Mail's public URL for absolute links (optional) |
 | **Platform notifications and webhooks** | In-app bell, events for automations and webhooks | Platform |
 | **MCP** | AI agents work with every record under each person's permissions | Platform's MCP server |
 | **Offline** | Service worker and local queue on the phone | A modern browser |
@@ -423,7 +423,7 @@ Compared with Salesforce Field Service, ServiceTitan, Microsoft Dynamics 365 Fie
 | Technician time off, shifts and blocked time | ✅⁵ | ✅ | ✅ | ✅ | 🟡 | ✅ |
 | Follow-up and child work orders | ✅ | ✅ | 🟡 | ✅ | 🟡 | 🟡 |
 | Vehicles and tools as bookable resources | ✅ | ✅ | 🟡 | ✅ | ❌ | 🟡 |
-| Customer reminders and SMS | 🟡⁶ | ✅ | ✅ | ✅ | ✅ | 🟡 |
+| Customer reminders and SMS | ✅⁶ | ✅ | ✅ | ✅ | ✅ | 🟡 |
 | Customer portal | 🟡⁷ | ✅ | ✅ | 🟡 | ✅ | ✅ |
 | Online booking from open slots | ❌ | ✅ | ✅ | 🟡 | ✅ | 🟡 |
 | First-time fix, SLA and utilisation reports | ✅ | ✅ | ✅ | ✅ | 🟡 | 🟡 |
@@ -437,7 +437,7 @@ Compared with Salesforce Field Service, ServiceTitan, Microsoft Dynamics 365 Fie
 ³ Flat-rate tasks from a price book (the price each had when added) and a call-out charge per visit; other lines come from ERP's price lists and pricing rules. No minimum charge, after-hours rate or membership yet.
 ⁴ Checklist tasks with required and done flags; no readings, pass or fail, photo-per-item or conditional questions.
 ⁵ Leave, sickness, training and vehicle service as dated blocks no visit can be booked into; weekly working hours in the technician's own time zone. HR's approved leave and outside calendars are not read.
-⁶ Email for the visit window and on-the-way notice; no reminder before the visit, no SMS.
+⁶ The visit window, a reminder before the visit (hours set in the settings), the on-the-way notice with the follow link, and a note when the work is done, by e-mail and by text where a number was given for the job, as templates the workspace edits (`messages_it`). A real text provider's run is the workspace's own set-up (tested with Telecom's simulator).
 ⁷ A signed tracking link per request, and a portal role every customer holds: their own requests, work orders and visits. No quotes, booking or payment there (invoices are ERP's portal page).
 ⁸ Odoo's Community edition is open source; Field Service is part of its Enterprise edition.
 
@@ -454,7 +454,7 @@ Compared with Salesforce Field Service, ServiceTitan, Microsoft Dynamics 365 Fie
 
 - 🗺️ **Maps, road travel times and live location**, and automatic scheduling and route optimisation.
 - 💳 **Quotes, price books and payment on site.**
-- 📲 **Native apps, SMS, online booking and customer portals.**
+- 📲 **Native apps, online booking and customer portals.**
 - 📝 **Inspection forms** with readings, and technician time off.
 - 🧩 **Depth**: job types, follow-up jobs, bookable vehicles and tools, years of vertical templates.
 
@@ -486,7 +486,7 @@ Compared with Salesforce Field Service, ServiceTitan, Microsoft Dynamics 365 Fie
 - [ ] **Quotes and estimates**, with online approval by the customer.
 - [ ] **Take payment on site** (card, pay link or deposit) through a payment provider.
 - [ ] **Job types** with default duration, skills, checklist, priority and price.
-- [ ] **Reminders before the visit** and an SMS channel.
+- [x] **Reminders before the visit** and texts to customers (0.9.0, through the platform's messages).
 - [x] **Map of jobs and technicians** (0.8.0, with Maps; road travel time where a router is set up, else estimated).
 
 ### 🔭 Later

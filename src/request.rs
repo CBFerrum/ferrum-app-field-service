@@ -221,16 +221,10 @@ impl DocHook for RequestHook {
                 }
                 let settings = Settings::load(hc.kernel, hc.ctx, hc.tx).await?;
                 let mut emailed = false;
-                if settings.notify_customer
-                    && let Some(to) = s(doc, "contact_email")
-                {
-                    let html = format!(
-                        "<p>We are sorry: your service request {} ({}) cannot be taken on.</p><p>{}</p>",
-                        notify::escape(s(doc, "number").unwrap_or_default()),
-                        notify::escape(s(doc, "subject").unwrap_or_default()),
-                        notify::escape(reason)
-                    );
-                    emailed = notify::email_customer(hc.kernel, hc.ctx, hc.tx, to, "Your service request", &html, ("ServiceRequest", request)).await?;
+                if settings.notify_customer {
+                    // After the reason is stored: the template reads doc.rejection_reason.
+                    let to = notify::Reach { email: s(doc, "contact_email").map(str::to_string), phone: None };
+                    emailed = notify::customer(hc.kernel, hc.ctx, hc.tx, "field_service.request_rejected", "ServiceRequest", request, &to, json!({})).await?;
                 }
                 Ok(Some(json!({"status": "Rejected", "customer_emailed": emailed})))
             }
@@ -240,15 +234,13 @@ impl DocHook for RequestHook {
                 let mut emailed = false;
                 // Field Service's pages send true; a record page's dialog says "Yes".
                 if params.get("send").is_some_and(|v| v.as_bool().unwrap_or(v.as_str() == Some("Yes"))) {
-                    let to = s(doc, "contact_email").ok_or_else(|| Error::field("contact_email", "the request has no contact email to send the link to"))?;
+                    let to = notify::Reach { email: s(doc, "contact_email").map(str::to_string), phone: s(doc, "contact_phone").map(str::to_string) };
+                    if to.email.is_none() && to.phone.is_none() {
+                        return Err(Error::field("contact_email", "the request has no contact email or phone to send the link to"));
+                    }
                     let link = url.clone().unwrap_or_else(|| path.clone());
-                    let html = format!(
-                        "<p>You can follow your service request {} here:</p><p><a href=\"{l}\">{l}</a></p><p>The link works until {}.</p>",
-                        notify::escape(s(doc, "number").unwrap_or_default()),
-                        expires.format("%Y-%m-%d"),
-                        l = notify::escape(&link)
-                    );
-                    emailed = notify::email_customer(hc.kernel, hc.ctx, hc.tx, to, "Follow your service request", &html, ("ServiceRequest", request)).await?;
+                    let values = json!({"tracking_link": link, "until": expires.format("%Y-%m-%d").to_string()});
+                    emailed = notify::customer(hc.kernel, hc.ctx, hc.tx, "field_service.request_tracking", "ServiceRequest", request, &to, values).await?;
                 }
                 let link = url.clone().unwrap_or_else(|| path.clone());
                 let told = if emailed { ", and emailed to the contact" } else { "" };

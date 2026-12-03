@@ -37,7 +37,8 @@ cost per hour, labour cost rates, part costs, work order labour/parts cost) — 
    | `require_checklist` | required checklist items must be done before completion (on) |
    | `require_signature` | completion needs the customer's signature image and signer name (on) |
    | `auto_invoice` | create the draft invoice on completion (off); if the work order cannot be invoiced (nothing billable, an item missing here) it still completes and the completing user is told why |
-   | `notify_customer` | with the Mail app: email customers the visit window, an on-the-way notice, request confirmations and tracking links (on) |
+   | `notify_customer` | tell customers the visit window, a reminder, an on-the-way notice, a note when done, request confirmations and tracking links, by e-mail and by text (templates `field_service.*`; on) |
+   | `reminder_hours` | how long before a visit its customer is reminded, 0 for none (24) |
    | `public_requests` | accept requests on the public endpoint (off) |
    | `tracking_link_days` | validity of customer tracking links (30) |
    | `sla_targets` | per priority: `response_hours` (to arrival on site), `resolution_hours` (to completion); one row per priority, resolution ≥ response |
@@ -75,7 +76,7 @@ reference. Converted and rejected requests are final.
 |---|---|---|---|
 | `make_work_order` | write access to the request + Service Work Order create | `{company?}` | `{entity, id, number}` of the work order (customer, contact, equipment, site, type, priority, description, preferred time and `reported_at = requested_at` carried over); the request becomes Converted. Refused without a customer, and once converted |
 | `reject` | dispatchers, managers | `{reason}` (required, ≤ 2000) | `{status: "Rejected", customer_emailed}`; whoever filed it is told |
-| `tracking_link` | read access | `{send?: true}` | `{path, url, expires_at, emailed}`: a new signed link (`url` is absolute when the Mail app's public URL is set); `send` emails it to the contact (needs the Mail app) |
+| `tracking_link` | read access | `{send?: true}` | `{path, url, expires_at, emailed}`: a new signed link (`url` is absolute when the Mail app's public URL is set); `send` sends it to the contact by e-mail and text (template `field_service.request_tracking`) |
 
 ## Service Work Order (`ServiceWorkOrder`, `FSWO-YYYY-#####`, submittable)
 
@@ -125,7 +126,7 @@ technician's when the line was entered.
 |---|---|---|---|
 | `suggest_technicians` | dispatchers, managers | `{start?, end? \| duration_minutes?}` (default slot: the scheduled one, else the preferred time, else the next quarter hour) | `{work_order, start, end, technicians: [{technician, technician_name, eligible, score, distance_km, travel_minutes, travel_from, territory, territory_name, within_working_hours, jobs_that_day, reasons: [...]}]}`, eligible first, then score, travel, name. Ineligible: missing required skills, or already booked in the slot. Score 0–100: same territory 30 (work order without territory 15), within working hours 20, travel up to 40 (0 after two hours; 20 without coordinates), workload 10 − 3 per other job that day, −20 when the technician cannot make it in time after the previous job. Travel starts from the previous job's site that day, else home |
 | `schedule` | dispatchers, managers | `{technicians: [id] or "id, id" \| technician: id, start, end? \| duration_minutes?, notes?}` (1–20 technicians; through the gate `technicians` is text, ids separated by commas, as an action parameter has no list type) | `{entity, id, number, scheduled_start, scheduled_end, appointment_status, status}`. Moves the current appointment while it is Scheduled or Dispatched (a moved dispatched appointment must be dispatched again); while a technician is En Route or On Site that visit ends as **Cannot Complete** and a new one is planned (a revisit); otherwise creates an appointment. Refused when a technician is booked (see below) |
-| `dispatch` | dispatchers, managers | — | `{status, appointment, customer_emailed}`: Scheduled → Dispatched; the technicians get an in-app notification; the customer an email with the window and tracking link (Mail app, `notify_customer`) |
+| `dispatch` | dispatchers, managers | — | `{status, appointment, customer_emailed}`: Scheduled → Dispatched; the technicians get an in-app notification; the customer the window and tracking link by e-mail and text (template `field_service.visit_scheduled`, `notify_customer`) |
 | `start_travel` | the crew, dispatchers | `{at?}` | Dispatched → En Route; the customer is emailed that the technician is on the way (not for an `at` more than five minutes ago) |
 | `arrive` | the crew, dispatchers | `{at?}` | Dispatched or En Route → On Site; the first arrival meets or misses the response target |
 | `complete` | submit permission (the crew, dispatchers, managers) | `{at?}` | `{status, stock_entry, sales_invoice, first_time_fix}`. Same as `POST .../submit`, but for `at`. Requires On Site; with the settings, every required checklist task done (row errors) and the signature image plus signer; stock parts need a warehouse, serial numbers matching the quantity, batch numbers for batch items and enough stock (row errors: `not enough stock in Van A: 2 available, 3 needed`; skipped when the company allows negative stock). Then the parts leave stock on a submitted Material Issue (offset to cost of goods sold, valued by the stock engine; `cost` written back), the on-site visit becomes Completed (other open visits Cancelled), the equipment's `last_service_date` is set and — with `auto_invoice` — the invoice drafted. The work order is frozen |
@@ -135,7 +136,7 @@ technician's when the line was entered.
 Every action is an operation with a contract (`field_service.service_work_order.schedule` and so on, in the
 capability catalog, `GET /api/capabilities`): its effect, what it returns and what done means. `suggest_technicians`
 is a query (it changes nothing and runs read-only); `dispatch`, `start_travel`, `reject` and `tracking_link` queue a
-mail to the customer when the Mail app is installed, so they are outside effects whose delivery a person checks;
+messages to the customer through the platform's messages, so they are outside effects whose delivery a person checks;
 the others change only the workspace. `suggest_technicians` and `schedule` stay off the record page (they need a
 time) but are in the catalog, so an agent can plan a job.
 
@@ -233,7 +234,7 @@ Public; only when `public_requests` is on (else 404). Body: `subject` (≤ 300),
 `serial_no`, `preferred_start` (RFC 3339), `work_type`. The email identifies the customer when
 exactly one customer has it; the serial number then links that customer's equipment (otherwise it
 is noted in the description). At most 10 public requests per address and 5 per email per hour
-(429). The contact gets a confirmation with the tracking link (Mail app).
+(429). The contact gets a confirmation with the tracking link (template `field_service.request_received`).
 
 → `201 {reference, status, tracking_path, tracking_url, expires_at}`. Errors: 422 (fields), 429, 404.
 

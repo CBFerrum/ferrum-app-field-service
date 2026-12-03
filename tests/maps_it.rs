@@ -1,5 +1,5 @@
 //! Field Service with Maps (`FERRUM_FIELD_SERVICE_TEST_DATABASE_URL`, emptied first; each test its own workspace): the
-//! connector package beside Maps, ERP and a stand-in for the Mail app. An address is found once and a newer one wins,
+//! connector package beside Maps and ERP. An address is found once and a newer one wins,
 //! typed coordinates are never overwritten, the day is planned and applied visit by visit, a technician shares their
 //! position only themself, and the customer is given a link to follow them. Slice F1.
 
@@ -9,46 +9,17 @@ mod fake;
 
 use common::*;
 use fake::Fake;
-use ferrum_kernel::{Ctx, HookRegistry, KernelSettings, Result, SiteRequest};
-use ferrum_meta::{MetaError, Package};
+use ferrum_kernel::{Ctx, KernelSettings, Result, SiteRequest};
 use ferrum_testkit::run_jobs;
 use serde_json::{Map, Value, json};
-use std::collections::BTreeMap;
 use tokio::sync::OnceCell;
 use uuid::Uuid;
 
 static KIT: OnceCell<Kit> = OnceCell::const_new();
 
-fn nothing(_: &mut HookRegistry) {}
-
-/// The Mail app's `Communication` as far as Field Service uses it.
-fn mail() -> std::result::Result<Vec<Package>, MetaError> {
-    let package = "package: comms\nversion: 0.0.0-test\nlabel: Mail stand-in\ndepends: [core]\n".to_string();
-    let entity = r#"- name: Communication
-  label: Communication
-  kind: master
-  title_field: subject
-  fields:
-    - {name: subject, type: data, max_length: 998}
-    - {name: channel, type: select, options: [Email, SMS, Chat, Phone, Note, Meeting], default: Email, required: true}
-    - {name: direction, type: select, options: [Sent, Received], default: Sent, required: true}
-    - {name: recipients, type: text}
-    - {name: content, type: text}
-    - {name: reference_entity, type: data}
-    - {name: reference_id, type: data}
-"#;
-    let files: BTreeMap<String, String> = [("package.yaml".to_string(), package), ("entities/mail.yaml".to_string(), entity.to_string())].into_iter().collect();
-    Ok(vec![ferrum_meta::catalog::load_package_files(&files)?])
-}
-
 async fn kit() -> &'static Kit {
     KIT.get_or_init(|| async {
-        let apps = [
-            app!("erp", ferrum_app_erp),
-            app!("maps", ferrum_app_maps),
-            app!("field-service", ferrum_app_field_service),
-            App { id: "mail", packages: mail, register: nothing, reports: Vec::new },
-        ];
+        let apps = [app!("erp", ferrum_app_erp), app!("maps", ferrum_app_maps), app!("field-service", ferrum_app_field_service)];
         let settings =
             KernelSettings { connection_hosts: vec!["127.0.0.1".into()], public_url: Some("https://ferrum.example.test".into()), ..Default::default() };
         Kit::boot_with(&database("FERRUM_FIELD_SERVICE_TEST_DATABASE_URL"), &apps, Vec::new(), settings).await
@@ -70,7 +41,7 @@ struct World {
     fake: Fake,
 }
 
-const PACKAGES: [&str; 4] = ["field_service", "maps", "field_service_maps", "comms"];
+const PACKAGES: [&str; 3] = ["field_service", "maps", "field_service_maps"];
 
 async fn world(slug: &str) -> World {
     let kit = kit().await;
@@ -222,7 +193,7 @@ fn without_the_connector_board_suggest_and_tracking_are_as_today() {
     run(async {
         let kit = kit().await;
         // Maps is installed in the server, but this workspace did not take the connector.
-        let shop = Shop::open_in(kit, &["field_service", "comms"], "nocon").await;
+        let shop = Shop::open_in(kit, &["field_service"], "nocon").await;
         let wo = shop.job(json!({"site_address": "1 Oak Road, London"})).await;
         let d = shop.get("ServiceWorkOrder", wo).await;
         assert!(d.get("fsm_located").is_none(), "no connector field: {d:?}");
@@ -530,14 +501,22 @@ fn the_board_shows_positions_to_dispatchers_and_not_to_technicians() {
     });
 }
 
-/// The email's body for the work order, if one was queued.
+/// The e-mails the platform's messages queued for the work order: each one's template, subject and body.
 async fn emails(w: &World, wo: Uuid) -> Vec<String> {
-    w.shop
-        .list(&w.shop.admin, "Communication", json!({"reference_id": wo.to_string()}))
-        .await
-        .into_iter()
-        .map(|c| format!("{} {}", c["subject"].as_str().unwrap_or_default(), c["content"].as_str().unwrap_or_default()))
-        .collect()
+    let mut tx = w.kit.k.db.tenant_tx(w.shop.ws.tenant).await.unwrap();
+    let found: Vec<String> = sqlx::query_scalar(
+        "select s.template || ' ' || coalesce(o.payload->>'subject', '') || ' ' || coalesce(o.payload->>'html', '') from message_send s \
+         left join outbox o on o.tenant_id = s.tenant_id and o.topic = 'ferrum.mail' and o.payload->>'send' = s.id::text \
+         where s.tenant_id = $1 and s.record_id = $2 and s.channel = 'email' order by s.created_at",
+    )
+    .bind(w.shop.ws.tenant)
+    .bind(wo)
+    .fetch_all(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    // The engine writes a slash in an escaped value as `&#x2f;`: the same in HTML.
+    found.into_iter().map(|m| m.replace("&#x2f;", "/")).collect()
 }
 
 #[test]

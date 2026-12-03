@@ -111,3 +111,95 @@ roles:
                 parts_covered, labour_covered, labour_hours, billable_hours, expense_total, stock_entry, response_hours, resolution_hours, response_due, resolution_due, response_breached,
                 resolution_breached, sla_start, sla_status, sla_calendar, on_hold, latitude, longitude, territory, first_time_fix, customer_signature]}
       - {entity: ServiceAppointment, read: true, via: work_order.contact_email, hide: [technicians, resources, notes, travel_started_at]}
+
+# What this app tells customers (src/notify.rs `customer`): the workspace edits the wording and adds languages in Settings, Message templates.
+messages:
+  - key: field_service.visit_scheduled
+    label: "To a customer: visit scheduled"
+    entity: ServiceWorkOrder
+    category: operational
+    channels: [email, text]
+    values: [when, technicians, tracking_link]
+    languages:
+      en:
+        email:
+          subject: "Your service visit is scheduled"
+          body: "<p>Your service visit is scheduled for {{ values.when }} with {{ values.technicians }}.</p><p>Reference: {{ doc.number }}</p>{% if values.tracking_link %}<p><a href=\"{{ values.tracking_link }}\">Follow your service visit</a></p>{% endif %}"
+        text:
+          text: "Your service visit {{ doc.number }} is scheduled for {{ values.when }} with {{ values.technicians }}.{% if values.tracking_link %} Follow it: {{ values.tracking_link }}{% endif %}"
+  - key: field_service.visit_reminder
+    label: "To a customer: visit reminder"
+    entity: ServiceWorkOrder
+    category: operational
+    channels: [email, text]
+    values: [when, technicians, tracking_link]
+    languages:
+      en:
+        email:
+          subject: "Reminder: your service visit, {{ values.when }}"
+          body: "<p>This is a reminder of your service visit: {{ values.when }} with {{ values.technicians }}.</p><p>Reference: {{ doc.number }}</p>{% if values.tracking_link %}<p><a href=\"{{ values.tracking_link }}\">Follow your service visit</a></p>{% endif %}"
+        text:
+          text: "Reminder: your service visit {{ doc.number }}, {{ values.when }}.{% if values.tracking_link %} {{ values.tracking_link }}{% endif %}"
+  - key: field_service.on_the_way
+    label: "To a customer: technician on the way"
+    entity: ServiceWorkOrder
+    category: operational
+    channels: [email, text]
+    values: [technician, tracking_link, follow_link]
+    languages:
+      en:
+        email:
+          subject: "Your technician is on the way"
+          body: "<p>{{ values.technician }} is on the way to you now.</p><p>Reference: {{ doc.number }}</p>{% if values.follow_link %}<p><a href=\"{{ values.follow_link }}\">Follow your technician</a></p>{% endif %}{% if values.tracking_link %}<p><a href=\"{{ values.tracking_link }}\">Follow your service visit</a></p>{% endif %}"
+        text:
+          text: "{{ values.technician }} is on the way to you now ({{ doc.number }}).{% if values.follow_link %} Follow: {{ values.follow_link }}{% elif values.tracking_link %} {{ values.tracking_link }}{% endif %}"
+  - key: field_service.work_done
+    label: "To a customer: work done"
+    entity: ServiceWorkOrder
+    category: operational
+    channels: [email, text]
+    values: [tracking_link]
+    languages:
+      en:
+        email:
+          subject: "Your service visit is complete"
+          body: "<p>The work on {{ doc.number }} is done. Thank you.</p>{% if values.tracking_link %}<p><a href=\"{{ values.tracking_link }}\">See the visit</a></p>{% endif %}"
+        text:
+          text: "The work on {{ doc.number }} is done. Thank you."
+  - key: field_service.request_received
+    label: "To a customer: request received"
+    entity: ServiceRequest
+    category: operational
+    channels: [email, text]
+    values: [tracking_link]
+    languages:
+      en:
+        email:
+          subject: "Service request {{ doc.number }} received"
+          body: "<p>Thank you, we received your service request {{ doc.number }} ({{ doc.subject }}).</p>{% if values.tracking_link %}<p><a href=\"{{ values.tracking_link }}\">Follow it here</a>.</p>{% endif %}"
+        text:
+          text: "We received your service request {{ doc.number }}.{% if values.tracking_link %} Follow it: {{ values.tracking_link }}{% endif %}"
+  - key: field_service.request_tracking
+    label: "To a customer: tracking link"
+    entity: ServiceRequest
+    category: operational
+    channels: [email, text]
+    values: [tracking_link, until]
+    languages:
+      en:
+        email:
+          subject: "Follow your service request"
+          body: "<p>You can follow your service request {{ doc.number }} here:</p><p><a href=\"{{ values.tracking_link }}\">{{ values.tracking_link }}</a></p><p>The link works until {{ values.until }}.</p>"
+        text:
+          text: "Follow your service request {{ doc.number }}: {{ values.tracking_link }} (until {{ values.until }})"
+  - key: field_service.request_rejected
+    label: "To a customer: request not taken on"
+    entity: ServiceRequest
+    category: operational
+    channels: [email]
+    values: []
+    languages:
+      en:
+        email:
+          subject: "Your service request"
+          body: "<p>We are sorry: your service request {{ doc.number }} ({{ doc.subject }}) cannot be taken on.</p><p>{{ doc.rejection_reason }}</p>"

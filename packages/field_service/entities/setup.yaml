@@ -32,7 +32,8 @@
     - {name: auto_invoice, type: check, label: Invoice On Completion, description: "Create the draft sales invoice as soon as a work order is completed"}
     - {name: callout_item, type: link, to: Item, link_filters: {is_stock_item: false}, label: Call-out Item, description: "The service item a call-out is invoiced as"}
     - {name: callout_charge, type: currency, min: "0", label: Call-out Charge, description: "Invoiced once for each visit that reached the site. Empty or 0: none"}
-    - {name: notify_customer, type: check, label: Email Customers, default: true, description: "With the Mail app installed, customers get the visit window, an on-the-way notice and a tracking link"}
+    - {name: notify_customer, type: check, label: Tell Customers, default: true, description: "Customers get the visit window, a reminder, an on-the-way notice, a tracking link and a note when the work is done, by e-mail and, where they gave a number and the workspace has a text channel, by text"}
+    - {name: reminder_hours, type: int, label: Remind Customers (Hours Before), default: 24, min: 0, max: 168, description: "How long before a visit's start its customer is reminded. 0: no reminder"}
     - {name: public_requests, type: check, label: Accept Public Service Requests, description: "Customers may file service requests on the public endpoint without signing in"}
     - {name: tracking_link_days, type: int, label: Tracking Links Valid (Days), default: 30, min: 1, max: 365}
     - {name: sla_targets, type: table, of: ServiceSlaTarget, label: SLA Targets By Priority, description: "Service contracts with their own response and resolution times override these"}
@@ -44,7 +45,7 @@
     - {label: Scheduling, fields: [travel_speed_kmh, default_duration_minutes, default_warehouse, default_working_hours]}
     - {label: Completion, fields: [require_checklist, require_signature]}
     - {label: Service Levels, fields: [sla_targets, sla_calendar]}
-    - {label: Customers, fields: [notify_customer, public_requests, tracking_link_days]}
+    - {label: Customers, fields: [notify_customer, reminder_hours, public_requests, tracking_link_days]}
 
 - name: ServiceTerritory
   label: Service Territory

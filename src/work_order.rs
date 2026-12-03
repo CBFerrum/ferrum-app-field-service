@@ -455,6 +455,9 @@ impl DocHook for WorkOrderHook {
             hc.kernel.set_values_tx(&sys(hc.ctx), hc.tx, "CustomerEquipment", e, v).await?;
         }
         refresh(hc.kernel, hc.ctx, hc.tx, wo, None).await?;
+        // A work order is submitted once, under its row lock: its customer is told once.
+        let done = get(hc.kernel, hc.ctx, hc.tx, "ServiceWorkOrder", wo).await?;
+        appointment::tell_customer(hc.kernel, hc.ctx, hc.tx, &done, "field_service.work_done", json!({})).await?;
         let settings = Settings::load(hc.kernel, hc.ctx, hc.tx).await?;
         if settings.auto_invoice {
             let fresh = get(hc.kernel, hc.ctx, hc.tx, "ServiceWorkOrder", wo).await?;

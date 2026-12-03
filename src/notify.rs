@@ -1,14 +1,15 @@
-//! Telling people: technicians and staff in the app, customers by email through the Mail app
-//! when it is installed (a `Communication` record; delivery and retries are Mail's job), and the
+//! Telling people: technicians and staff in the app, customers through the platform's messages
+//! (templates the workspace edits, by e-mail and by text; delivery and retries are the platform's), and the
 //! customers' tracking links, signed with a key from Field Service's own key in the workspace's
 //! vault and valid until their expiry.
 
 use chrono::{DateTime, Utc};
 use ferrum_domain::util::elevated;
+use ferrum_kernel::messages::{self, Message, Recipient};
 use ferrum_kernel::vault::{Derived, Scope, Vault};
-use ferrum_kernel::{Ctx, Doc, Error, Kernel, Result, Site, Tx, notify};
+use ferrum_kernel::{Ctx, Error, Kernel, Result, Site, Tx, notify};
 use hmac::{Hmac, Mac};
-use serde_json::json;
+use serde_json::Value;
 use sha2::Sha256;
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
@@ -43,25 +44,51 @@ pub async fn user(tx: &mut Tx, tenant: Uuid, user: Uuid, title: &str, entity: &s
     Ok(())
 }
 
-/// Emails a customer through the Mail app: a queued `Communication` on `reference`'s timeline.
-/// Returns `false` (nothing sent) when the workspace has no Mail app.
-pub async fn email_customer(k: &Kernel, ctx: &Ctx, tx: &mut Tx, to: &str, subject: &str, html: &str, reference: (&str, Uuid)) -> Result<bool> {
-    if !ctx.schema.packages.iter().any(|p| p == "comms") || ctx.schema.entity("Communication").is_none() {
-        return Ok(false);
-    }
-    let mut c = Doc::new();
-    c.insert("channel".into(), json!("Email"));
-    c.insert("direction".into(), json!("Sent"));
-    c.insert("recipients".into(), json!(to));
-    c.insert("subject".into(), json!(subject));
-    c.insert("content".into(), json!(html));
-    c.insert("reference_entity".into(), json!(reference.0));
-    c.insert("reference_id".into(), json!(reference.1.to_string()));
-    // Engine rights (the user may not use Mail), the user's name on the record.
-    k.insert_tx(&elevated(ctx), tx, "Communication", c).await?;
-    Ok(true)
+/// How a customer can be reached for one message: the address and the number given for this job.
+#[derive(Debug, Clone, Default)]
+pub struct Reach {
+    pub email: Option<String>,
+    pub phone: Option<String>,
 }
 
+/// Tells a customer through the platform's messages: the package's template `template` (the workspace's wording when it
+/// edited it) about `entity` `record`, on every channel they can be reached on (e-mail, and text where they gave a number and
+/// the workspace has a text channel; the platform keeps consent, opt-outs, quiet hours and limits). `false` when they cannot
+/// be reached or nothing was queued. Sent as the engine: a technician holds no right to message.
+#[allow(clippy::too_many_arguments)]
+pub async fn customer(k: &Kernel, ctx: &Ctx, tx: &mut Tx, template: &str, entity: &str, record: Uuid, to: &Reach, values: Value) -> Result<bool> {
+    let given = |v: &Option<String>| v.as_deref().map(str::trim).filter(|v| !v.is_empty()).map(str::to_string);
+    let (email, phone) = (given(&to.email), given(&to.phone));
+    if email.is_none() && phone.is_none() {
+        return Ok(false);
+    }
+    let m = Message {
+        template: template.into(),
+        entity: Some(entity.into()),
+        record: Some(record),
+        to: vec![Recipient { email, phone, ..Default::default() }],
+        all: true,
+        values: values.as_object().cloned().unwrap_or_default(),
+        ..Default::default()
+    };
+    match messages::send(k, tx, &elevated(ctx), &m).await {
+        Ok(sent) => {
+            for x in sent.iter().filter(|x| x.state != "queued") {
+                // Never the address or the number.
+                tracing::warn!(%record, template, channel = %x.channel, "customer message not sent: {:?}", x.reason);
+            }
+            Ok(sent.iter().any(|x| x.state == "queued"))
+        }
+        // An address or a number the platform cannot use.
+        Err(Error::Validation(e)) => {
+            tracing::warn!(%record, template, "customer message not sent: {} field(s) refused", e.len());
+            Ok(false)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// HTML-escapes text for the public tracking page (`site.rs`).
 pub fn escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&#39;")
 }

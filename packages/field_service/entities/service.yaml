@@ -498,6 +498,7 @@
     - {name: actual_start, type: datetime, read_only: true, no_copy: true}
     - {name: actual_end, type: datetime, read_only: true, no_copy: true}
     - {name: notes, type: text, max_length: 5000}
+    - {name: reminder_sent_at, type: datetime, read_only: true, hidden: true, no_copy: true}
   rules:
     - {name: ends_after_start, check: "doc.scheduled_start == null || doc.scheduled_end == null || doc.scheduled_end > doc.scheduled_start", message: "The appointment must end after it starts"}
   actions:
