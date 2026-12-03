@@ -266,21 +266,22 @@ fn a_stale_geocode_does_not_overwrite_a_newer_address() {
         // The address is corrected before the first answer came: the second question is the one that counts.
         w.shop.update(&w.shop.dispatcher, "ServiceWorkOrder", wo, json!({"site_address": "2 Elm Street, London"})).await;
         assert_ne!(w.shop.get("ServiceWorkOrder", wo).await["fsm_geocode_request"], first);
-        w.settle().await;
+        // Both questions are answered; the older answer is told after the newer one (what at-least-once delivery may do).
+        run_jobs(&w.kit.k).await;
+        let older = first.as_str().expect("the first request").parse::<Uuid>().expect("an id");
+        w.shop.exec("update outbox set available_at = now() + interval '1 hour' where tenant_id = $1 and topic = 'maps.request.done' and payload->>'request' = $2::uuid::text", older).await;
+        for _ in 0..40 {
+            w.kit.k.dispatch_outbox_once().await.expect("dispatch");
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
         let (state, lat, _) = w.located("ServiceWorkOrder", wo).await;
-        assert_eq!((state, lat), (json!("Located"), Some(51.7)), "Oak answered 51.6; Elm, the address now, 51.7");
-        assert_eq!(w.requests().await, 2);
-        // Events are told at least once: the older answer arrives again after the newer one, and changes nothing.
-        let stale = first.as_str().expect("the first request").parse::<Uuid>().expect("an id");
+        assert_eq!((state, lat), (json!("Located"), Some(51.7)), "Elm, the address now, answered 51.7");
         w.shop
-            .exec(
-                "insert into outbox (tenant_id, topic, entity, record_id, payload) select tenant_id, topic, entity, record_id, payload from outbox \
-                 where tenant_id = $1 and topic = 'maps.request.done' and payload->>'request' = $2::uuid::text",
-                stale,
-            )
+            .exec("update outbox set available_at = now() where tenant_id = $1 and topic = 'maps.request.done' and payload->>'request' = $2::uuid::text", older)
             .await;
         w.deliver().await;
-        assert_eq!(w.located("ServiceWorkOrder", wo).await.1, Some(51.7), "the older answer did not move the pin");
+        assert_eq!(w.located("ServiceWorkOrder", wo).await.1, Some(51.7), "Oak's older answer (51.6) did not move the pin");
+        assert_eq!(w.requests().await, 2);
     });
 }
 
