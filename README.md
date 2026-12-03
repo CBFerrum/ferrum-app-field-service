@@ -418,7 +418,7 @@ Compared with Salesforce Field Service, ServiceTitan, Microsoft Dynamics 365 Fie
 | Parts from van stock with serial and batch checks | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ |
 | Quotes and estimates approved online | ❌ | 🟡 | ✅ | 🟡 | ✅ | ✅ |
 | Price book, flat-rate tasks and memberships | 🟡³ | ✅ | ✅ | ✅ | 🟡 | ✅ |
-| Take payment on site | ❌ | 🟡 | ✅ | 🟡 | ✅ | 🟡 |
+| Take payment on site | 🟡⁹ | 🟡 | ✅ | 🟡 | ✅ | 🟡 |
 | Invoice from completed work | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Inspection forms with readings and conditional questions | 🟡⁴ | ✅ | ✅ | ✅ | 🟡 | ✅ |
 | Technician time off, shifts and blocked time | ✅⁵ | ✅ | ✅ | ✅ | 🟡 | ✅ |
@@ -441,6 +441,7 @@ Compared with Salesforce Field Service, ServiceTitan, Microsoft Dynamics 365 Fie
 ⁶ The visit window, a reminder before the visit (hours set in the settings), the on-the-way notice with the follow link, and a note when the work is done, by e-mail and by text where a number was given for the job, as templates the workspace edits (`messages_it`). A real text provider's run is the workspace's own set-up (tested with Telecom's simulator).
 ⁷ A signed tracking link per request, and a portal role every customer holds: their own requests, work orders and visits. No quotes, booking or payment there (invoices are ERP's portal page).
 ⁸ Odoo's Community edition is open source; Field Service is part of its Enterprise edition.
+⁹ With Payments: a pay link the customer opens, or cash recorded on a manual account (`payments_it`); no QR code, no card reader.
 
 ### 🏆 Where Field Service stands out
 
@@ -485,7 +486,7 @@ Compared with Salesforce Field Service, ServiceTitan, Microsoft Dynamics 365 Fie
 ### 🔜 Next up
 
 - [ ] **Quotes and estimates**, with online approval by the customer.
-- [ ] **Take payment on site** (card, pay link or deposit) through a payment provider.
+- [x] **Take payment on site** by a pay link or as cash (0.9.0, with Payments). A QR code and a card reader are not done.
 - [ ] **Job types** with default duration, skills, checklist, priority and price.
 - [x] **Reminders before the visit** and texts to customers (0.9.0, through the platform's messages).
 - [x] **Map of jobs and technicians** (0.8.0, with Maps; road travel time where a router is set up, else estimated).

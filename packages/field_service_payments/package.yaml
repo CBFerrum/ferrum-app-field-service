@@ -1,0 +1,68 @@
+package: field_service_payments
+version: 0.1.0
+label: Field Service Payments
+description: "Payment for a work order on site through Payments: a pay link the customer opens, or cash recorded on a manual account."
+depends: [field_service, payments]
+field_prefix: fsp_
+uses:
+  - {capability: payments.payment_intent.create, version: "^0.1"}
+  - {capability: payments.payment_intent.read, version: "^0.1"}
+  - {capability: payments.payment_intent.mark_received, version: "^0.1"}
+  - {capability: payments.payment_account.read, version: "^0.1"}
+
+messages:
+  - key: field_service_payments.pay_link
+    label: "To a customer: pay link for a work order"
+    entity: ServiceWorkOrder
+    category: operational
+    channels: [email, text]
+    values: [amount, pay_link]
+    languages:
+      en:
+        email:
+          subject: "Payment for {{ doc.number }}"
+          body: "<p>{{ values.amount }} is due for the work on {{ doc.number }}.</p><p><a href=\"{{ values.pay_link }}\">Pay now</a></p>"
+        text:
+          text: "{{ values.amount }} is due for {{ doc.number }}. Pay: {{ values.pay_link }}"
+
+overlays:
+  - entity: FieldServiceSettings
+    ops:
+      - {op: add_field, column: true, field: {name: fsp_payment_account, type: link, to: PaymentAccount, label: On-Site Payment Account, description: "The payment account (Payments) a work order's pay link is made on. Empty: no pay links"}}
+      - {op: add_field, column: true, field: {name: fsp_cash_account, type: link, to: PaymentAccount, label: Cash Account, description: "A manual payment account cash taken on site is recorded on. Field Service needs the grant Record Money Received on it. Empty: no cash"}}
+  - entity: ServiceWorkOrder
+    ops:
+      - {op: add_field, column: true, field: {name: fsp_payment, type: link, to: PaymentIntent, label: Payment, read_only: true, no_copy: true}}
+      - {op: add_field, column: true, field: {name: fsp_payment_status, type: select, options: [Awaiting Payment, Paid, Failed, Expired], label: Payment, read_only: true, no_copy: true, in_filter: true}}
+      - {op: add_field, column: true, field: {name: fsp_attempt, type: int, read_only: true, hidden: true, no_copy: true}}
+      - op: add_action
+        action:
+          name: take_payment
+          label: Take Payment
+          docstatus: [1]
+          permission: write
+          condition: "(doc.status == 'Completed' || doc.status == 'Invoiced') && doc.sales_invoice != null && doc.fsp_payment_status != 'Paid'"
+          params:
+            - {name: send, type: check, label: Send the Link to the Customer}
+          contract:
+            effect: external_effect
+            unknown_outcome: reconcile
+            returns: {type: object, properties: {payment: {type: string, format: uuid, "x-ferrum-link": PaymentIntent}, pay_url: {type: ["string", "null"]}, amount: {type: string}, expires_at: {type: ["string", "null"]}, sent: {type: boolean}}}
+            completion: "One payment of what the work order's invoice owes exists in Payments and its pay link is returned; an open one is answered again, never replaced; the work order says Paid when Payments reports the money"
+            agent: {money: true, destructive: false, decides: false}
+      - op: add_action
+        action:
+          name: record_cash
+          label: Record Cash
+          docstatus: [1]
+          permission: write
+          condition: "(doc.status == 'Completed' || doc.status == 'Invoiced') && doc.sales_invoice != null && doc.fsp_payment_status != 'Paid'"
+          confirm: "Record this cash as received for the work order?"
+          params:
+            - {name: amount, type: decimal, label: Amount Received, required: true}
+            - {name: reference, type: data, label: Receipt Number, required: true}
+          contract:
+            effect: transactional_action
+            returns: {type: object, properties: {payment: {type: string, format: uuid, "x-ferrum-link": PaymentIntent}, status: {type: string}, captured_amount: {type: string}}}
+            completion: "The cash is recorded on a payment of the cash account, booked by Payments, and the work order says Paid, committed with this receipt"
+            agent: {money: true, destructive: false, decides: true}

@@ -11,7 +11,7 @@ import { Alert, Badge, Button, confirmDialog, Dialog, Field, Icon, ListSkeleton,
 import { can, CollabPanel, type EntityMeta, LinkTitle, RecordFields, useMetaIndex } from "@ferrum/records";
 import { reason } from "./api";
 import { billed, costs, history, hoursText, type InvoiceItem, margin, steps } from "./job";
-import { Refusals, type View } from "./JobSheet";
+import { Payment, Refusals, type View } from "./JobSheet";
 import { Photos, Signoff } from "./Proof";
 import { Checklist, Expenses, Parts, Tasks, Time } from "./Sections";
 import { slaChip, slaClocks } from "./sla";
@@ -567,6 +567,7 @@ export function Cockpit({ v, meta }: { v: View; meta: EntityMeta }) {
               <Time ctx={ctx} />
               <Expenses ctx={ctx} />
               <Signoff ctx={ctx} />
+              <Payment ctx={ctx} />
 
               <section className="fs-card-box" aria-label={tr("Cost against billable")}>
                 <h2 className="fs-sec-h">{tr("Cost and bill")}</h2>

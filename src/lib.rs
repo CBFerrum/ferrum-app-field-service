@@ -24,6 +24,7 @@ mod logic;
 mod maps;
 mod memberships;
 mod notify;
+mod payments;
 mod reports;
 mod request;
 mod setup;
@@ -78,6 +79,10 @@ pub fn register(hooks: &mut HookRegistry) {
     hooks.scoped(&[memberships::PACKAGE.to_string()], |h| {
         h.register("ServiceContract", Arc::new(memberships::Membership));
     });
+    // The connector with Payments: only where Field Service Payments is installed.
+    hooks.scoped(&[payments::PACKAGE.to_string()], |h| {
+        h.register("ServiceWorkOrder", Arc::new(payments::OnSite)).add_event_sink(Arc::new(payments::PaymentEvents));
+    });
 }
 
 /// The manifest of the connector app with Maps (`connectors/maps/app.yaml`): its package is `field_service_maps`, its
@@ -93,6 +98,9 @@ pub const SIGN_CONNECTOR_MANIFEST: &str = include_str!("../connectors/sign/app.y
 /// The manifest of the connector app with Finance (`connectors/memberships/app.yaml`): its package is
 /// `field_service_memberships`.
 pub const MEMBERSHIPS_MANIFEST: &str = include_str!("../connectors/memberships/app.yaml");
+
+/// The manifest of the connector app with Payments (`connectors/payments/app.yaml`): its package is `field_service_payments`.
+pub const PAYMENTS_CONNECTOR_MANIFEST: &str = include_str!("../connectors/payments/app.yaml");
 
 /// This app's reports.
 pub fn reports() -> Vec<Arc<dyn ReportSource>> {

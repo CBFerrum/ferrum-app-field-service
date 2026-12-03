@@ -6,9 +6,9 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { type FieldError, t, isolate } from "@ferrum/client";
-import { Alert, Badge, Button, confirmDialog, Icon, SaveStatus, toast } from "@ferrum/kit";
+import { Alert, Badge, Button, confirmDialog, Dialog, Field, Icon, SaveStatus, toast } from "@ferrum/kit";
 import { directionsUrl, nextStep, rescheduled, telUrl, waiting } from "./journey";
-import { reason, openInspection } from "./api";
+import { openInspection, reason, recordCash, takePayment } from "./api";
 import { gaps, type Gap, inspection, readings, type Rules } from "./job";
 import { scrollBehavior } from "./motion";
 import { Photos, Signoff } from "./Proof";
@@ -108,6 +108,111 @@ export function Inspection({ ctx }: { ctx: Ctx }) {
           {offline && <p className="faint">{t("Needs a connection")}</p>}
         </>
       )}
+    </section>
+  );
+}
+
+const PAYMENT_TONE: Record<string, "amber" | "green" | "red" | "neutral"> = { "Awaiting Payment": "amber", Paid: "green", Failed: "red", Expired: "neutral" };
+
+/** Payment on site (with Payments): a pay link the customer opens, or cash recorded. Money is never queued without a
+ *  connection. Shown where the connector's fields are on the job. */
+export function Payment({ ctx }: { ctx: Ctx }) {
+  const { doc } = ctx;
+  const [open, setOpen] = useState<null | "link" | "cash">(null);
+  const [send, setSend] = useState(true);
+  const [amount, setAmount] = useState("");
+  const [receipt, setReceipt] = useState("");
+  const [link, setLink] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null);
+  if (!("fsp_payment_status" in doc)) return null;
+  const status = text(doc.fsp_payment_status);
+  const paid = status === "Paid";
+  const due = !paid && !!doc.sales_invoice && (doc.status === "Completed" || doc.status === "Invoiced");
+  if (!status && !due) return null;
+  const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+  const run = async (what: () => Promise<void>) => {
+    setBusy(true);
+    setRefused(null);
+    try {
+      await what();
+      setOpen(null);
+    } catch (e) {
+      setRefused(reason(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const take = () =>
+    run(async () => {
+      const out = await takePayment(ctx.id, send);
+      setLink(out.pay_url);
+    });
+  const cash = async () => {
+    const ok = await confirmDialog({ title: t("Record cash"), message: t("Record this cash as received for the work order?"), confirmLabel: t("Record cash") });
+    if (ok) await run(async () => void (await recordCash(ctx.id, amount.trim(), receipt.trim())));
+  };
+  return (
+    <section className="fs-sec fs-card-box" id="payment" aria-label={t("Payment")}>
+      <h2 className="fs-sec-h">
+        {t("Payment")} {status && <Badge tone={PAYMENT_TONE[status] ?? "neutral"}>{t(status)}</Badge>}
+      </h2>
+      {refused && <Alert tone="error">{isolate(refused)}</Alert>}
+      {link && !paid && (
+        <Field label={t("Pay link")} htmlFor="pay-link">
+          <div className="fs-stop-links">
+            <input id="pay-link" className="input" readOnly value={link} />
+            <Button size="sm" onClick={() => void navigator.clipboard?.writeText(link)}>
+              <Icon name="copy" size={14} />
+            </Button>
+            <a className="btn btn-default btn-sm" href={link} target="_blank" rel="noopener noreferrer">
+              {t("Open")}
+            </a>
+          </div>
+        </Field>
+      )}
+      {due && (
+        <div className="fs-form-actions">
+          <Button variant="primary" disabled={offline || busy} title={offline ? t("Needs a connection") : undefined} onClick={() => setOpen("link")}>
+            {t("Take payment")}
+          </Button>
+          <Button disabled={offline || busy} title={offline ? t("Needs a connection") : undefined} onClick={() => setOpen("cash")}>
+            {t("Record cash")}
+          </Button>
+        </div>
+      )}
+      {offline && due && <p className="faint">{t("Needs a connection")}</p>}
+      <Dialog
+        open={open === "link"}
+        onClose={() => setOpen(null)}
+        title={t("Take payment")}
+        footer={
+          <Button variant="primary" loading={busy} onClick={() => void take()}>
+            {t("Take payment")}
+          </Button>
+        }
+      >
+        <label className="fs-check">
+          <input type="checkbox" checked={send} onChange={(e) => setSend(e.target.checked)} /> {t("Send the link to the customer")}
+        </label>
+      </Dialog>
+      <Dialog
+        open={open === "cash"}
+        onClose={() => setOpen(null)}
+        title={t("Record cash")}
+        footer={
+          <Button variant="primary" loading={busy} disabled={!amount.trim() || !receipt.trim()} onClick={() => void cash()}>
+            {t("Record cash")}
+          </Button>
+        }
+      >
+        <Field label={t("Amount received")} htmlFor="cash-amount" required>
+          <input id="cash-amount" className="input" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
+        </Field>
+        <Field label={t("Receipt number")} htmlFor="cash-receipt" required>
+          <input id="cash-receipt" className="input" autoComplete="off" value={receipt} onChange={(e) => setReceipt(e.target.value)} />
+        </Field>
+      </Dialog>
     </section>
   );
 }
@@ -266,6 +371,7 @@ export function JobSheet({ v }: { v: View }) {
       <Photos ctx={ctx} />
       <Inspection ctx={ctx} />
       <Signoff ctx={ctx} />
+      <Payment ctx={ctx} />
 
       {/* The one step the job offers next, always in reach. */}
       <div className="fs-bar" role="region" aria-label={t("Next step")}>

@@ -155,3 +155,19 @@ export const signOffLink = (workOrder: string) =>
 
 export const withdrawSignOff = (workOrder: string) =>
   api.post<{ sign_off: string }>(docPath("ServiceWorkOrder", workOrder, "actions", "withdraw_sign_off"), {}, { idempotencyKey: `signoff-void:${crypto.randomUUID()}` });
+
+/** Payment on site (with Payments): one payment of what the invoice owes, its pay link answered; an open one again. */
+export const takePayment = (workOrder: string, send: boolean) =>
+  api.post<{ payment: string; pay_url: string | null; amount: string; expires_at: string | null; sent: boolean }>(
+    docPath("ServiceWorkOrder", workOrder, "actions", "take_payment"),
+    { send },
+    { idempotencyKey: `take-payment:${crypto.randomUUID()}` },
+  );
+
+/** Cash taken on site, recorded on the cash account (Payments asks its grant). */
+export const recordCash = (workOrder: string, amount: string, reference: string) =>
+  api.post<{ payment: string; status: string; captured_amount: string }>(
+    docPath("ServiceWorkOrder", workOrder, "actions", "record_cash"),
+    { amount, reference },
+    { idempotencyKey: `cash:${crypto.randomUUID()}` },
+  );
