@@ -47,9 +47,17 @@ export const act = <T = unknown>(entity: string, id: string, action: string, bod
 export const suggest = (workOrder: string, start: number, end: number, signal?: AbortSignal) =>
   api.post<Suggestions>(docPath("ServiceWorkOrder", workOrder, "actions", "suggest_technicians"), { start: iso(start), end: iso(end) }, { signal });
 
-/** Plans a waiting job: a new appointment for these technicians. */
-export const scheduleJob = (workOrder: string, technicians: string[], start: number, end: number) =>
-  act("ServiceWorkOrder", workOrder, "schedule", { technicians, start: iso(start), end: iso(end) });
+/** What planning a job sends: the technicians, the slot and, when chosen, the resources the visit holds. */
+export const scheduleBody = (technicians: string[], start: number, end: number, resources?: string[]) => ({
+  technicians,
+  start: iso(start),
+  end: iso(end),
+  ...(resources?.length ? { resources } : {}),
+});
+
+/** Plans a waiting job: a new appointment for these technicians (and resources). */
+export const scheduleJob = (workOrder: string, technicians: string[], start: number, end: number, resources?: string[]) =>
+  act("ServiceWorkOrder", workOrder, "schedule", scheduleBody(technicians, start, end, resources));
 
 export const dispatchJob = (workOrder: string) => act("ServiceWorkOrder", workOrder, "dispatch");
 
@@ -78,3 +86,51 @@ export async function moveVisit(appointment: string, to: { start: number; end: n
   }
   return api.patch(docPath("ServiceAppointment", appointment), { scheduled_start: iso(to.start), scheduled_end: iso(to.end), technicians: crew }, { ifMatch: doc.version });
 }
+
+// ───────────── with Maps (the connector package) ─────────────
+
+/** Maps' consent text for sharing a phone's position, and its version; 404 where Maps is not installed. */
+export const consentText = (signal?: AbortSignal) => api.get<{ text: string; version: number }>("/api/app/maps/consent", undefined, signal);
+
+/** The technician's own switch: on after reading the text (its version goes with it), or off. */
+export const shareLocation = (technician: string, on: boolean, version?: number) =>
+  act<{ sharing: string; sharing_until: string | null }>("Technician", technician, "share_location", { on, ...(version != null ? { consent_version: version } : {}) });
+
+export const settingsId = () => api.get<{ rows: { id: string }[] }>("/api/v1/FieldServiceSettings", { fields: "id", limit: 1 }).then((r) => r.rows[0]?.id ?? null);
+
+/** Asks Maps to plan the day's waiting work orders over the technicians who work it. */
+export const planDay = (settings: string, date: string, territory?: string | null) =>
+  act<{ plan: string; skipped: { work_order?: string; technician?: string; reason: string }[]; jobs: number; technicians: number }>("FieldServiceSettings", settings, "plan_day", {
+    date,
+    ...(territory ? { territory } : {}),
+  });
+
+export interface PlanStop {
+  work_order: string;
+  number: string;
+  customer_name: string;
+  start: string | null;
+  leave: string | null;
+}
+
+export interface PlanResult {
+  plan: string;
+  status: "Queued" | "Solving" | "Done" | "Failed";
+  error?: string | null;
+  matrix?: string | null;
+  routes: { technician: string; technician_name: string | null; stops: PlanStop[] }[];
+  unassigned: { work_order: string; number: string; customer_name: string; reasons: string[] }[];
+}
+
+export const planResult = (settings: string, plan: string) => act<PlanResult>("FieldServiceSettings", settings, "plan_result", { plan });
+
+export interface Applied {
+  scheduled: { work_order: string; appointment: string | null; technician: string; start: string }[];
+  conflicts: { work_order: string; technician: string; reason: string }[];
+  changed: { work_order: string }[];
+  unassigned: unknown[];
+}
+
+/** Applies a plan once: the same key answers the same receipt however often it is sent. */
+export const applyPlan = (settings: string, plan: string) =>
+  api.post<Applied>(docPath("FieldServiceSettings", settings, "actions", "apply_plan"), { plan }, { idempotencyKey: `apply:${plan}`, idempotencyDigest: plan });

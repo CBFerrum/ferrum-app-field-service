@@ -1,0 +1,17 @@
+# Field Service's connector with Maps: addresses found when work orders are saved, the day planned by Maps' solver,
+# technicians' positions shared with their consent, and customers following their technician. Offered where both are
+# installed; each is switched on and off in Field Service Settings.
+id: field-service-maps
+name: Field Service Maps
+version: 0.1.0
+publisher: cbferrum
+summary: Find job sites on the map, plan the day's routes, and let customers follow their technician
+categories: [support, productivity]
+license: AGPL-3.0-only
+homepage: https://github.com/CBFerrum/ferrum-app-field-service
+support: https://github.com/CBFerrum/ferrum-app-field-service/issues
+runtime: native
+platform: ">=0.4.0, <0.5"
+requires: {field-service: ">=0.7", maps: ">=0.1"}
+packages: [field_service_maps]
+uninstall: ask

@@ -7,7 +7,9 @@ import { type FormEvent, useEffect, useState } from "react";
 import { api, docPath, type FieldError, formatDecimal, t as tr, isolate } from "@ferrum/client";
 import { Badge, Button, confirmDialog, Field, Icon } from "@ferrum/kit";
 import { type Doc, LinkInput } from "@ferrum/records";
-import { type CheckRow, elapsed, type ExpenseRow, hoursText, type LabourRow, type PartRow, progress, serialNote, serials, stopped, toggled } from "./job";
+import { type CheckRow, elapsed, type ExpenseRow, hoursText, type LabourRow, type PartRow, progress, serialNote, serials, stopped, type TaskRow, toggled } from "./job";
+import { times } from "./decimal";
+import { keepPriceBook, keptPriceBook, unreachable } from "./offline";
 import type { Step, Waiting } from "./offline";
 import { MINUTE, clock, dayLabel, dayOf, fromWallInput } from "./time";
 import type { Outcome } from "./useWork";
@@ -477,6 +479,123 @@ export function Expenses({ ctx }: { ctx: Ctx }) {
         ) : (
           <Button icon="plus" onClick={() => setAdding(true)}>
             {tr("Add an expense")}
+          </Button>
+        ))}
+    </section>
+  );
+}
+
+// ───────────────────────────── tasks ─────────────────────────────
+
+interface PriceBookTask {
+  id: string;
+  task_name: string;
+  price: string;
+}
+
+/** The price book's active tasks, kept with the day's jobs so a task can be added without a connection;
+ *  `at` is when the list was fetched, shown beside a price chosen from a kept list. */
+function usePriceBook(enabled: boolean) {
+  return useQuery({
+    queryKey: ["fs", "price-book"],
+    enabled,
+    staleTime: 10 * MINUTE,
+    queryFn: async ({ signal }): Promise<{ rows: PriceBookTask[]; at: string; kept: boolean }> => {
+      try {
+        const r = await api.get<{ rows: PriceBookTask[] }>("/api/v1/ServiceTask", { filters: JSON.stringify([["active", "=", true]]), fields: "task_name,price", sort: "task_name asc", limit: 500 }, signal);
+        keepPriceBook(r.rows);
+        return { rows: r.rows, at: new Date().toISOString(), kept: false };
+      } catch (e) {
+        const held = unreachable(e) ? keptPriceBook<PriceBookTask>() : null;
+        if (!held) throw e;
+        return { rows: held.rows, at: held.at, kept: true };
+      }
+    },
+  });
+}
+
+/** Price-book tasks done on the job: each at the price it had when it was added (the server sets it). */
+export function Tasks({ ctx }: { ctx: Ctx }) {
+  const rows = rowsOf<TaskRow>(ctx.doc, "tasks");
+  const [adding, setAdding] = useState(false);
+  const [task, setTask] = useState("");
+  const [qty, setQty] = useState("1");
+  const [busy, setBusy] = useState(false);
+  const book = usePriceBook(ctx.editable && adding);
+  const chosen = book.data?.rows.find((x) => x.id === task);
+  const add = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!chosen || !(Number(qty) > 0)) return;
+    const fresh = { task: chosen.id, qty };
+    setBusy(true);
+    // Shown at once at the price book's price as last fetched; the server's replaces it once sent.
+    const out = await ctx.save({ tasks: [...ids(rows), fresh] }, { tasks: [...rows, { ...fresh, id: `new-${Date.now()}`, task_name: chosen.task_name, price: chosen.price, price_at: book.data?.at }] });
+    setBusy(false);
+    if (out.ok) {
+      setAdding(false);
+      setTask("");
+      setQty("1");
+    }
+  };
+  const remove = async (r: TaskRow) => {
+    const ok = await confirmDialog({ title: tr("Remove {value}?", { value: r.task_name ?? "" }), confirmLabel: tr("Remove"), danger: true });
+    if (ok) void ctx.save({ tasks: ids(rows.filter((x) => x.id !== r.id)) }, { tasks: rows.filter((x) => x.id !== r.id) });
+  };
+  return (
+    <section id="tasks" className="fs-sec" aria-labelledby="fs-h-tasks">
+      <h2 id="fs-h-tasks" className="fs-sec-h">
+        {tr("Tasks")}
+      </h2>
+      {rows.length > 0 && (
+        <ul className="fs-rows">
+          {rows.map((r, i) => (
+            <li key={r.id} data-new={r.id.startsWith("new-") || undefined}>
+              <div className="fs-row">
+                <div className="fs-row-main">
+                  <strong>{isolate(r.task_name ?? "")}</strong>{" "}
+                  <span className="faint">
+                    {isolate(`${formatDecimal(r.qty ?? 0)} × ${formatDecimal(r.price ?? 0, 2)} = ${formatDecimal(times(r.qty, r.price), 2)}`)}
+                  </span>
+                  {r.id.startsWith("new-") && r.price_at && <p className="faint">{tr("price as of {time}", { time: clock(Date.parse(r.price_at), ctx.zone) })}</p>}
+                </div>
+                {ctx.editable && (
+                  <button type="button" className="icon-btn" aria-label={tr("Remove {value}", { value: r.task_name ?? "" })} onClick={() => void remove(r)}>
+                    <Icon name="trash" size={16} />
+                  </button>
+                )}
+              </div>
+              <Why list={refusals(ctx, "tasks", i)} />
+            </li>
+          ))}
+        </ul>
+      )}
+      {!rows.length && !adding && <p className="muted">{tr("No tasks yet")}</p>}
+      {ctx.editable &&
+        (adding ? (
+          <form className="fs-form" onSubmit={add}>
+            <Field label={tr("Task")} htmlFor="task-pick" required>
+              <select id="task-pick" className="select" value={task} onChange={(e) => setTask(e.target.value)} disabled={!book.data}>
+                <option value="">{book.isError ? tr("The price book could not be loaded.") : book.data ? tr("Choose a task") : tr("Loading…")}</option>
+                {(book.data?.rows ?? []).map((x) => (
+                  <option key={x.id} value={x.id}>
+                    {isolate(`${x.task_name} · ${formatDecimal(x.price, 2)}`)}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label={tr("Quantity")} htmlFor="task-qty" required>
+              <input id="task-qty" className="input" type="number" inputMode="decimal" min="0.01" step="0.01" value={qty} onChange={(e) => setQty(e.target.value)} />
+            </Field>
+            <div className="fs-form-actions">
+              <Button onClick={() => setAdding(false)}>{tr("Cancel")}</Button>
+              <Button type="submit" variant="primary" loading={busy} disabled={!chosen || !(Number(qty) > 0)}>
+                {tr("Add a task")}
+              </Button>
+            </div>
+          </form>
+        ) : (
+          <Button icon="plus" onClick={() => setAdding(true)}>
+            {tr("Add a task")}
           </Button>
         ))}
     </section>

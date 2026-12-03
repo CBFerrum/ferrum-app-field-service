@@ -39,6 +39,13 @@ export function sub(a: string | number | null | undefined, b: string | number | 
   return show({ digits: x - y, scale });
 }
 
+/** a × b, exactly (a quantity times a price). */
+export function times(a: string | number | null | undefined, b: string | number | null | undefined): string {
+  const x = parse(a);
+  const y = parse(b);
+  return show({ digits: x.digits * y.digits, scale: x.scale + y.scale });
+}
+
 /** The sum of any number of amounts. */
 export const total = (values: (string | number | null | undefined)[]) => values.reduce<string>((sum, v) => add(sum, v), "0");
 

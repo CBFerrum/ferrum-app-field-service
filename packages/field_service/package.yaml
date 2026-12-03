@@ -1,23 +1,32 @@
 package: field_service
-version: 0.2.0
+version: 0.2.1
 label: Field Service
 description: "Field service: service requests, work orders, technician scheduling and dispatch, parts and time, checklists, signatures and invoicing"
 depends: [core, selling, inventory, accounting]
+# ERP's operations this app calls through the platform's gate (src/erp.rs): taking parts out of stock and giving them
+# back, how much is on hand, drafting the invoice and pricing its lines, at the versions ERP offers them.
+uses:
+  - {capability: inventory.company.issue_stock, version: "^0.1.2"}
+  - {capability: inventory.company.cancel_issue, version: "^0.1.2"}
+  - {capability: inventory.company.stock_available, version: "^0.1.2"}
+  - {capability: selling.company.draft_invoice, version: "^0.2.4"}
+  - {capability: selling.company.price_document, version: "^0.2"}
 
 modules:
   - name: field_service
     label: Field Service
     icon: truck
     order: 46
-    items: [ServiceWorkOrder, ServiceAppointment, ServiceRequest, ServiceContract, CustomerEquipment, Technician, ServiceTerritory, ServiceSkill,
-            ServiceChecklistTemplate, FieldServiceSettings, report:fs_work_order_summary, report:fs_first_time_fix, report:fs_sla_compliance,
+    items: [ServiceWorkOrder, ServiceAppointment, ServiceRequest, ServiceContract, CustomerEquipment, Technician, TechnicianTimeOff, ServiceTerritory, ServiceSkill, ServiceResource,
+            ServiceChecklistTemplate, ServiceTask, FieldServiceSettings, report:fs_work_order_summary, report:fs_first_time_fix, report:fs_sla_compliance,
             report:fs_technician_utilization, report:fs_parts_consumption, report:fs_contract_revenue]
 
 # What a personal-data request exports and erases for a site contact (their email).
 personal_data:
-  - {entity: ServiceRequest, match: contact_email, phone: contact_phone, erase: [contact_name, contact_email, contact_phone]}
-  - {entity: ServiceWorkOrder, match: contact_email, phone: contact_phone, erase: [contact_name, contact_email, contact_phone]}
+  - {entity: ServiceRequest, match: contact_email, phone: contact_phone, erase: [contact_name, contact_email, contact_phone, site_address, source_ip]}
+  - {entity: ServiceWorkOrder, match: contact_email, phone: contact_phone, erase: [contact_name, contact_email, contact_phone, site_address, signed_by]}
   - {entity: Technician, match: user_email, phone: phone, name: technician_name, erase: [user_email, phone]}
+  - {entity: CustomerEquipment, match: customer, erase: [site_address]}
 roles:
   - name: Service Manager
     description: Runs field service — settings, technicians and their costs, contracts, requests, work orders, appointments — and invoices completed work.
@@ -25,8 +34,11 @@ roles:
       - {entity: FieldServiceSettings, read: true, write: true, create: true}
       - {entity: ServiceTerritory, read: true, write: true, create: true, delete: true}
       - {entity: ServiceSkill, read: true, write: true, create: true, delete: true}
+      - {entity: ServiceResource, read: true, write: true, create: true, delete: true, export: true}
       - {entity: Technician, read: true, write: true, create: true, delete: true, export: true, import: true, read_groups: [costing], write_groups: [costing]}
+      - {entity: TechnicianTimeOff, read: true, write: true, create: true, delete: true, export: true}
       - {entity: ServiceChecklistTemplate, read: true, write: true, create: true, delete: true}
+      - {entity: ServiceTask, read: true, write: true, create: true, delete: true, export: true, import: true}
       - {entity: CustomerEquipment, read: true, write: true, create: true, delete: true, export: true, import: true}
       - {entity: ServiceRequest, read: true, write: true, create: true, delete: true, export: true}
       - {entity: ServiceWorkOrder, read: true, write: true, create: true, delete: true, submit: true, cancel: true, export: true, read_groups: [planning, costing], write_groups: [planning, costing]}
@@ -53,8 +65,11 @@ roles:
       - {entity: FieldServiceSettings, read: true}
       - {entity: ServiceTerritory, read: true}
       - {entity: ServiceSkill, read: true}
+      - {entity: ServiceResource, read: true, write: true, create: true}
       - {entity: Technician, read: true}
+      - {entity: TechnicianTimeOff, read: true, write: true, create: true, delete: true, export: true}
       - {entity: ServiceChecklistTemplate, read: true}
+      - {entity: ServiceTask, read: true}
       - {entity: CustomerEquipment, read: true, write: true, create: true, export: true}
       - {entity: ServiceRequest, read: true, write: true, create: true, delete: true, export: true}
       - {entity: ServiceWorkOrder, read: true, write: true, create: true, delete: true, submit: true, export: true, read_groups: [planning], write_groups: [planning]}
@@ -72,9 +87,12 @@ roles:
       - {entity: ServiceAppointment, read: true, if_owner: true}
       - {entity: ServiceRequest, read: true, create: true, if_owner: true}
       - {entity: Technician, read: true}
+      - {entity: TechnicianTimeOff, read: true, if_owner: true}
       - {entity: CustomerEquipment, read: true}
       - {entity: ServiceChecklistTemplate, read: true}
+      - {entity: ServiceTask, read: true}
       - {entity: ServiceSkill, read: true}
+      - {entity: ServiceResource, read: true}
       - {entity: ServiceTerritory, read: true}
       - {entity: FieldServiceSettings, read: true}
       - {entity: Customer, read: true}
@@ -82,3 +100,14 @@ roles:
       - {entity: Warehouse, read: true}
       - {entity: Company, read: true}
       - {entity: Uom, read: true}
+  - name: Service Customer
+    description: "For a customer's people, given to them by an administrator or held by every customer: ask for service, follow their own requests, and see the work orders and visits for their address. Costs, internal notes, the crew, the checklist, parts and service levels are not shown."
+    portal: true
+    portal_default: true
+    permissions:
+      - {entity: ServiceRequest, read: true, create: true, via: contact_email, hide: [source_ip, helpdesk_ticket, rejection_reason]}
+      - {entity: ServiceWorkOrder, read: true, via: contact_email, read_groups: [planning],
+         hide: [work_notes, required_skills, checklist_template, crew, checklist, parts, labour, expenses, tasks, holds, service_contract, contract_due_date, under_warranty,
+                parts_covered, labour_covered, labour_hours, billable_hours, expense_total, stock_entry, response_hours, resolution_hours, response_due, resolution_due, response_breached,
+                resolution_breached, sla_start, sla_status, sla_calendar, on_hold, latitude, longitude, territory, first_time_fix, customer_signature]}
+      - {entity: ServiceAppointment, read: true, via: work_order.contact_email, hide: [technicians, resources, notes, travel_started_at]}

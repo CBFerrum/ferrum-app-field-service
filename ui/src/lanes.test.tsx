@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { axisFor, type Lane, type Visit } from "./board";
 import { Grid, type LaneOps } from "./Lanes";
+import { clock } from "./time";
 
 const t = (hhmm: string) => `2026-11-02T${hhmm}:00.000Z`;
 const visit = (n: string, from: string, to: string, extra: Partial<Visit> = {}): Visit => ({
@@ -72,5 +73,25 @@ describe("the lanes, drawn", () => {
   it("gives one block a place in the tab order, besides the scrolling lanes themselves", () => {
     expect(html.match(/<div[^>]*tabindex="0"[^>]*data-appointment/g)).toHaveLength(1);
     expect(html.match(/tabindex="0"/g)).toHaveLength(2);
+  });
+});
+
+describe("time off on a lane", () => {
+  it("time_off_is_drawn_with_its_reason", () => {
+    const lanes = [lane("a", [], { time_off: [{ id: "o1", reason: "Leave", start: t("08:00"), end: t("18:00") }] })];
+    const axis = axisFor("2026-11-02", "UTC", lanes);
+    const html = renderToStaticMarkup(<Grid lanes={lanes} axis={axis} perHour={64} now={Date.parse(t("10:00"))} held={null} hover={null} selected={null} notices={{}} tabId={null} ops={ops} />);
+    expect(html).toContain("fs-timeoff");
+    expect(html).toContain(`aria-label="Off: Leave, ${clock(Date.parse(t("08:00")), "UTC")} to ${clock(Date.parse(t("18:00")), "UTC")}"`);
+    expect(html).toContain(">Leave<");
+  });
+});
+
+describe("resources on a visit", () => {
+  it("a_visit_block_names_the_vehicles_and_tools_it_holds", () => {
+    const lanes = [lane("a", [visit("v1", "09:00", "10:00", { resources: [{ id: "r1", name: "Van 3" }, { id: "r2", name: "Pump" }] })])];
+    const axis = axisFor("2026-11-02", "UTC", lanes);
+    const html = renderToStaticMarkup(<Grid lanes={lanes} axis={axis} perHour={64} now={Date.parse(t("08:00"))} held={null} hover={null} selected={null} notices={{}} tabId={null} ops={ops} />);
+    expect(html).toContain("Van 3, Pump");
   });
 });

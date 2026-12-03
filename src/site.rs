@@ -30,7 +30,10 @@ impl Site for FieldServiceSite {
     async fn handle(&self, k: &Kernel, req: SiteRequest) -> Result<SiteResponse> {
         let path: Vec<String> = req.path.split('/').filter(|p| !p.is_empty()).map(str::to_string).collect();
         let segs: Vec<&str> = path.iter().map(String::as_str).collect();
-        let mut resp = match (&req.user, req.method.as_str(), segs.as_slice()) {
+        // A signed-in customer (a session on the site host) is served as anyone is: the form's route does not look at who
+        // asks, the link and the form are the right.
+        let viewer = if segs.as_slice() == ["requests"] { None } else { req.user.as_ref() };
+        let mut resp = match (viewer, req.method.as_str(), segs.as_slice()) {
             (Some(ctx), "GET", ["dispatch"]) => SiteResponse::json(200, &dispatch::board(k, ctx, &req.query).await?),
             (None, "POST", ["requests"]) => public_request(k, &req).await?,
             (_, "GET", ["track", token]) => track(k, &req, token).await?,
@@ -161,11 +164,21 @@ async fn tracking_view(k: &Kernel, ctx: &Ctx, tx: &mut ferrum_kernel::Tx, reques
         Some(wo) => match crate::linked(k, ctx, tx, "ServiceWorkOrder", wo).await? {
             Some(w) => {
                 let technicians: Vec<String> = rows(&w, "crew").iter().filter_map(|c| s(c, "technician_name").map(crate::appointment::first_name)).collect();
-                json!({
+                let mut visit = json!({
                     "status": w.get("status"), "scheduled_start": w.get("scheduled_start"), "scheduled_end": w.get("scheduled_end"),
                     "technicians": technicians, "on_the_way_since": opt_ts(ts(&w, "travel_started_at").filter(|_| s(&w, "status") == Some("En Route"))),
                     "arrived_at": w.get("arrived_at"), "completed_at": w.get("completed_at"),
-                })
+                });
+                // With the connector with Maps: when the technician is expected, and the link to follow them (while they are on the way).
+                if crate::maps::installed(ctx)
+                    && let Some(a) = id(&w, "current_appointment")
+                    && let Some(ap) = crate::linked(k, ctx, tx, "ServiceAppointment", a).await?
+                    && s(&ap, "status") == Some("En Route")
+                {
+                    visit["expected_arrival"] = ap.get("fsm_eta").cloned().unwrap_or(Value::Null);
+                    visit["follow"] = ap.get("fsm_share_link").cloned().unwrap_or(Value::Null);
+                }
+                visit
             }
             None => Value::Null,
         },
@@ -220,6 +233,12 @@ fn page(ctx: &Ctx, v: &Value) -> SiteResponse {
             if !visit[key].is_null() {
                 body.push_str(&format!("<p>{label}: {}</p>", when(&visit[key])));
             }
+        }
+        if !visit["expected_arrival"].is_null() {
+            body.push_str(&format!("<p>Expected around {}</p>", when(&visit["expected_arrival"])));
+        }
+        if let Some(url) = visit["follow"].as_str().filter(|u| u.starts_with("http") || u.starts_with('/')) {
+            body.push_str(&format!("<p><a href=\"{}\">Follow your technician</a></p>", notify::escape(url)));
         }
     }
     let html = format!(

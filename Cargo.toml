@@ -11,7 +11,6 @@ build = "build.rs"
 ferrum-kernel = { git = "https://github.com/CBFerrum/Ferrum", branch = "main" }
 ferrum-meta = { git = "https://github.com/CBFerrum/Ferrum", branch = "main" }
 ferrum-domain = { git = "https://github.com/CBFerrum/Ferrum", branch = "main" }
-ferrum-app-erp = { git = "https://github.com/CBFerrum/ferrum-app-erp", branch = "main" }
 ferrum-calc = { git = "https://github.com/CBFerrum/Ferrum", branch = "main" }
 async-trait = "0.1"
 chrono = { version = "0.4", features = ["serde"] }
@@ -28,6 +27,10 @@ sha2 = "0.10"
 hex = "0.4"
 
 [dev-dependencies]
+# ERP is reached through its operations (`uses`), never compiled against; the tests install it beside this app.
+ferrum-app-erp = { git = "https://github.com/CBFerrum/ferrum-app-erp", branch = "main" }
+# Maps is reached through its operations (`uses`), never compiled against; the tests install it beside this app.
+ferrum-app-maps = { git = "https://github.com/CBFerrum/ferrum-app-maps", branch = "main" }
 ferrum-apps = { git = "https://github.com/CBFerrum/Ferrum", branch = "main" }
 ferrum-testkit = { git = "https://github.com/CBFerrum/Ferrum", branch = "main" }
 tokio = { version = "1.45", features = ["rt-multi-thread", "macros", "sync", "time", "signal"] }

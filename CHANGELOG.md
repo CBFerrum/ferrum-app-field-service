@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.8.0
+
+Needs Field Service 0.7.0's platform. A **connector app with Maps**, `field-service-maps` 0.1.0 (package `field_service_maps` 0.1.0), shipped in this repository (`connectors/maps/app.yaml`, `CONNECTOR_MANIFEST`) and offered where Field Service and Maps (>= 0.1) are both installed. Without it, nothing here changes: the board, the technician suggestions and the customer's tracking page are as they were (a test proves it), and the board has no `positions` key, which is how the screens know to hide the map. Field Service itself gains no database change and no new dependency on Maps (Maps is a development dependency for the tests only; every call is `Kernel::call_tx` on a `uses` of the connector's package).
+
+**Job sites found on the map.** A work order or a piece of equipment saved with an address and no coordinates is looked up once (`maps.map_request.create`, key `geocode:{record}:{address digest}`; the answer lands later from `maps.request.done`). An older answer never overwrites a newer address, coordinates a person typed or dragged are never overwritten (`fsm_located` empty), and a save never fails because Maps said no. `fsm_geocode` in the settings switches it off.
+
+**Plan the day.** A dispatcher asks for a plan of the day's waiting work orders over the technicians who work it (`plan_day`: each technician's hours that day in their time zone, home as start and end, skills and territory, the break in the settings; visits already booked are fixed jobs bound to their technician). Maps solves it; `plan_result` shows who goes where and what could not be placed, and `apply_plan` schedules each visit on its own, one key per plan: a work order changed since the plan, or one that no longer fits (time off, a clash), is listed, never forced.
+
+**Share my position, and the customer follows.** A technician switches their own phone's sharing on after reading Maps' consent text (`share_location`; only their own, again checked by Maps). Setting off for a visit while sharing opens a link for the customer, in the "on the way" email; Maps' arrival estimate lands on the visit and on the tracking page; arriving, cancelling or completing ends it. The dispatcher's board lists where sharing technicians are (`positions`: where and when, nothing else), and nobody else's.
+
+**Screens.** The board has a Map and a Plan the day beside the lanes (only where it has `positions`), the technician's day a sharing switch that shows the consent text first, and a phone keeps its positions while it has no connection (a day old is dropped; Maps saying off stops the watching). Arabic and Hindi complete.
+
+Registry rows the platform pin needs (`docs/registry/read-actions.md`, actions declared `permission: read` that are not read-only): `share_location` on Technician (A: the presser's own part; test `only_the_technician_switches_their_sharing`), `plan_day` and `apply_plan` on Field Service Settings (D: the handler asks for a dispatcher, and what it changes it changes as the presser; test `only_a_dispatcher_plans_and_applies`). A Dispatcher may read but not write the settings, so these cannot ask for write.
+
+## 0.7.0
+
+Needs a platform with portal roles that every customer holds (Ferrum main after #336, `portal_default`). Package `field_service` 0.2.1. Three new SQL files (`002_time_off.sql`, `003_resources.sql`; each table is new with this release) and new entities: `TechnicianTimeOff`, `ServiceResource`, `ServiceTask` and their child tables; nothing existing is changed or removed, and an older workspace opens as it was.
+
+**Service levels in working hours, with holds and an early warning.** A workspace, or a contract, may name a working calendar, and the response and resolution times count only its open hours. A dispatcher puts a job on hold (waiting for the customer, for parts, other) and resumes it, and the clock stops in between; arriving on site ends a hold. The job's creator is told when it turns At Risk by an automation the workspace can reword or switch off. A job on hold shows the neutral status Paused.
+
+**A technician's time off and blocked time.** Leave, sickness, training, vehicle service or other: a visit is never booked into it and a block is never put over a booked visit, whichever comes second, under one lock with the visit booking. The ranking calls the technician unavailable and says why; the dispatch board's data carries the blocks, drawn on the lane with their reason as text.
+
+**Follow-up work orders.** The crew, or a dispatcher, raises a follow-up from a job that is on site, completed or invoiced (`create_follow_up`, once per key): it carries the customer, contact, equipment, site and required skills, names the job it follows and waits as New for a dispatcher.
+
+**Vehicles and tools booked with a visit.** A workspace keeps its resources; a visit names the ones it needs and a resource is never on two active visits at the same minute: the database refuses it, as it does for technicians. The planning panel chooses them and the visit's block names them.
+
+**A price book of flat-rate tasks, and a call-out charge** (money). A job lists the tasks done, each at the price the book had when it was added (never re-priced), and each becomes one invoice line; a call-out charge from the settings is invoiced once per visit that reached the site. A task added on the phone without a connection is added once (its ref), shown at the price book as last fetched with the time it was fetched, and the server's price replaces it when it is sent. Minimum charges and after-hours rates need ERP to price a set of lines and are not approximated here.
+
+**The customer's portal role** `Service Customer` (held by every customer without being given): a customer's people see and file their own service requests, and see the work orders and visits for their address, and none of the costs, internal notes, crew, checklist, parts or service-level figures. The public request form and the tracking link answer a signed-in customer exactly as anyone: the form and the link are the right, not the session.
+
+**Stock and invoices through ERP's operations.** Parts leave stock through ERP's `issue_stock` and the invoice is ERP's `draft_invoice` (lines it cannot price here are priced by `price_document`), each called through the platform's gate in the work order's own transaction, under a key made of the work order (and the part, or the invoicing), so each happens once. The app no longer compiles against ERP; where ERP lacks an operation the feature says which one is missing and does nothing. Needs an ERP that offers the two operations (the app's `requires` is raised when ERP releases them). A work order keeps ERP's stock entry on each part and counts its invoicings, so one whose invoice was deleted or cancelled can be invoiced again.
+
+**Erasure reaches more.** A customer's site address (on requests, work orders and the installed base), a request's source address and the name on a signed-off job are declared for a personal-data request. Coordinates are decimals, which the platform cannot erase yet: they stay until it can.
+
 ## 0.6.4
 
 Needs the same platform as 0.6.3. Package `field_service` 0.2.0. No database or interface change.

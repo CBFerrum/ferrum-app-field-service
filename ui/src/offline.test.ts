@@ -241,3 +241,17 @@ describe("a job's changes without a connection", () => {
     expect(await blobs.get("photo")).toBeInstanceOf(Blob);
   });
 });
+
+describe("a task done without a connection", () => {
+  it("a_task_added_offline_is_sent_once", () => {
+    const job = { id: "w1", status: "On Site", tasks: [{ id: "t1", task: "s1", qty: "1", price: "45.50" }] };
+    const fields = { tasks: [{ id: "t1" }, { task: "s2", qty: "1" }] };
+    const shown = { tasks: [...job.tasks, { id: "new-7", task: "s2", qty: "1", price: "19.99" }] };
+    const held = edits(job, fields, shown);
+    expect(held).toEqual([{ kind: "add", table: "tasks", row: { task: "s2", qty: "1", client_ref: "new-7" }, ref: "new-7" }]);
+    expect(patchFor(job, held)).toEqual({ tasks: [{ id: "t1" }, { task: "s2", qty: "1", client_ref: "new-7" }] });
+    // Sent again after the server took it: already there under its ref, nothing to send.
+    const there = { ...job, tasks: [...job.tasks, { id: "t2", task: "s2", qty: "1", price: "19.99", client_ref: "new-7" }] };
+    expect(patchFor(there, held)).toBeNull();
+  });
+});

@@ -7,7 +7,7 @@
 
 <br>
 
-[![Version](https://img.shields.io/badge/version-0.6.4-a63e30?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.8.0-a63e30?style=flat-square)](CHANGELOG.md)
 [![Licence: AGPL-3.0](https://img.shields.io/badge/licence-AGPL--3.0-blue?style=flat-square)](LICENSE)
 [![Ferrum platform](https://img.shields.io/badge/runs%20on-Ferrum-2f5bea?style=flat-square)](https://github.com/CBFerrum/Ferrum)
 ![Rust](https://img.shields.io/badge/Rust-server-b7410e?style=flat-square&logo=rust)
@@ -47,7 +47,7 @@ through ERP.
 
 | | |
 |---|---|
-| **Version** | 0.6.4 (platform `>=0.4.0, <0.5`) |
+| **Version** | 0.8.0 (platform `>=0.4.0, <0.5`) |
 | **Kind** | Own interface at `/field-service/` (dispatch board, technician's day, work order pages), plus generic records screens; installable on a phone |
 | **What it adds** | 21 entities (10 main, 11 child tables), 3 roles, 6 reports, 1 menu module, 2 public endpoints |
 | **Depends on** | Ferrum core and **ERP** (installing Field Service installs ERP) |
@@ -192,6 +192,17 @@ through ERP.
 - **Week view.** Each technician's days by how full they are, to find the day with room.
 - **Filters.** By territory, skill and view.
 
+### 🗺️ With Maps (the connector app)
+
+Where Maps is installed, `field-service-maps` adds: the address of a work order or a piece of equipment found on the map once
+and a newer address wins (typed or dragged coordinates are never overwritten); **Plan the day**, which asks Maps' solver to
+place the waiting work orders over the technicians working that day (hours in their time zone, home, skills, territory,
+a break) and applies the plan visit by visit, listing what changed or no longer fits instead of forcing it; a technician's own
+switch for **sharing their position** after reading Maps' consent text; a link in the "on the way" email to follow the technician,
+with Maps' arrival estimate on the visit and on the tracking page; and where the sharing technicians are on the dispatcher's board.
+Without it nothing changes. Proved by `tests/maps_it.rs` and the screens' tests (`ui/src/maps.test.tsx`, `location.test.ts`).
+Nothing has run against a real geocoder, router or phone.
+
 ### 📱 The technician's day
 
 - **My day.** The jobs in the order they happen, each with where it is, who to call, how long the drive is and how its service level stands.
@@ -231,6 +242,24 @@ through ERP.
   visit, up to 50 per run when catching up. Month ends do not drift (31 Jan, 28 Feb, 31 Mar). The contract row is locked and a
   unique index backs it up.
 - **Expiry.** Active contracts whose end date passed expire. Cancelling stops the plan; work orders made stay.
+- **Technician Time Off.** Leave, sickness, training, vehicle service or other, as a dated block (at most a year): no visit is
+  booked into it and no block is put over a booked visit, whichever comes second, under the same lock as the booking.
+  Dispatch ranks the technician as unavailable and says why; a technician sees only their own.
+- **Service Resource.** A vehicle, tool or other thing a visit needs. A resource is never on two active visits at the same
+  minute: the database refuses it as it does for technicians. A visit names its resources when it is planned.
+- **Service Task** (the price book). A flat-rate task with a price and an item. A job lists the tasks done, each at the
+  price it had when it was added; each is one invoice line. A call-out charge (item and amount in the settings) is
+  invoiced once per visit that reached the site.
+- **Holds and service levels.** A dispatcher puts a job on hold (waiting for the customer, for parts, other) and resumes it;
+  the response and resolution clocks stop between and count only the open hours of the named working calendar. The job's
+  creator is told when it turns At Risk, by an automation the workspace can reword or switch off.
+- **Follow-up work orders.** The crew or a dispatcher raises one from a job that is on site, completed or invoiced; it names
+  the job it follows, carries its customer, site, equipment and skills, and waits as New.
+- **Stock and invoices through ERP.** Parts leave stock through ERP's `issue_stock` and the invoice is ERP's
+  `draft_invoice` (`uses` in the package, called with the platform's gate in the work order's transaction, once per work
+  order and part or invoicing); there is no Rust dependency on ERP.
+- **The customer portal role** `Service Customer` is held by every customer: their own requests, work orders and visits
+  (matched by their address), without costs, internal notes, crew, checklist, parts or service levels.
 
 ### 🧾 Parts, stock and invoicing
 
@@ -357,6 +386,7 @@ Reports: six, listed under Features. Print formats: none ship. Scheduled jobs: c
 |---|---|---|
 | **ERP** | Customers, items, warehouses, stock entries, price lists, taxes and sales invoices | ERP installed (comes with Field Service) |
 | **Helpdesk** | A ticket becomes a request, copying customer, contact, priority and equipment by serial number | Helpdesk installed (optional) |
+| **Maps** | The connector app `field-service-maps`: job sites found on the map, the day planned into routes, technicians' positions shared with their consent, the customer's link and arrival time | Maps >= 0.1 installed (optional); `tests/maps_it.rs` |
 | **Mail** | Confirmations, visit window, on-the-way and tracking emails | Mail app and its public URL (optional) |
 | **Platform notifications and webhooks** | In-app bell, events for automations and webhooks | Platform |
 | **MCP** | AI agents work with every record under each person's permissions | Platform's MCP server |
@@ -376,12 +406,12 @@ Compared with Salesforce Field Service, ServiceTitan, Microsoft Dynamics 365 Fie
 | Checklist, parts, labour, expenses, signature on a job | ✅ | ✅ | ✅ | ✅ | 🟡 | ✅ |
 | Drag-and-drop dispatch board | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Technician ranking by skill, territory, hours and travel | ✅ | ✅ | ✅ | ✅ | 🟡 | 🟡 |
-| Auto-scheduling and route optimisation | ❌ | ✅ | ✅ | ✅ | 🟡 | ❌ |
-| Map of jobs and technicians | ❌ | ✅ | ✅ | ✅ | ✅ | 🟡 |
-| Live technician location and ETA | ❌ | ✅ | ✅ | 🟡 | ✅ | ❌ |
+| Auto-scheduling and route optimisation | 🟡 | ✅ | ✅ | ✅ | 🟡 | ❌ |
+| Map of jobs and technicians | 🟡 | ✅ | ✅ | ✅ | ✅ | 🟡 |
+| Live technician location and ETA | 🟡 | ✅ | ✅ | 🟡 | ✅ | ❌ |
 | Works offline on a phone | ✅ | ✅ | 🟡 | ✅ | 🟡 | 🟡 |
 | Native mobile app | ❌¹ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| SLA targets with breach flags | 🟡² | ✅ | ❌ | ✅ | ❌ | ❌ |
+| SLA targets with breach flags | ✅² | ✅ | ❌ | ✅ | ❌ | ❌ |
 | Service contracts with recurring maintenance visits | ✅ | ✅ | ✅ | ✅ | 🟡 | 🟡 |
 | Installed base with warranty | ✅ | ✅ | ✅ | ✅ | ❌ | 🟡 |
 | Parts from van stock with serial and batch checks | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ |
@@ -390,9 +420,9 @@ Compared with Salesforce Field Service, ServiceTitan, Microsoft Dynamics 365 Fie
 | Take payment on site | ❌ | 🟡 | ✅ | 🟡 | ✅ | 🟡 |
 | Invoice from completed work | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Inspection forms with readings and conditional questions | 🟡⁴ | ✅ | ✅ | ✅ | 🟡 | ✅ |
-| Technician time off, shifts and blocked time | 🟡⁵ | ✅ | ✅ | ✅ | 🟡 | ✅ |
-| Follow-up and child work orders | ❌ | ✅ | 🟡 | ✅ | 🟡 | 🟡 |
-| Vehicles and tools as bookable resources | ❌ | ✅ | 🟡 | ✅ | ❌ | 🟡 |
+| Technician time off, shifts and blocked time | ✅⁵ | ✅ | ✅ | ✅ | 🟡 | ✅ |
+| Follow-up and child work orders | ✅ | ✅ | 🟡 | ✅ | 🟡 | 🟡 |
+| Vehicles and tools as bookable resources | ✅ | ✅ | 🟡 | ✅ | ❌ | 🟡 |
 | Customer reminders and SMS | 🟡⁶ | ✅ | ✅ | ✅ | ✅ | 🟡 |
 | Customer portal | 🟡⁷ | ✅ | ✅ | 🟡 | ✅ | ✅ |
 | Online booking from open slots | ❌ | ✅ | ✅ | 🟡 | ✅ | 🟡 |
@@ -403,12 +433,12 @@ Compared with Salesforce Field Service, ServiceTitan, Microsoft Dynamics 365 Fie
 | Open source | ✅ | ❌ | ❌ | ❌ | ❌ | 🟡⁸ |
 
 ¹ An installable web app that works offline, not an app-store app.
-² Deadlines run in calendar hours, not in the contract's working hours; a quarter-left rule marks At Risk.
-³ Prices come from ERP's price lists and pricing rules. There are no flat-rate tasks, trip or minimum charges.
+² Response and resolution times count the open hours of a named working calendar (the workspace's or the contract's); a job on hold stops the clock; a quarter-left rule marks At Risk and tells the job's creator.
+³ Flat-rate tasks from a price book (the price each had when added) and a call-out charge per visit; other lines come from ERP's price lists and pricing rules. No minimum charge, after-hours rate or membership yet.
 ⁴ Checklist tasks with required and done flags; no readings, pass or fail, photo-per-item or conditional questions.
-⁵ Weekly working hours per technician in their own time zone; no leave, blocked time or non-job appointments.
+⁵ Leave, sickness, training and vehicle service as dated blocks no visit can be booked into; weekly working hours in the technician's own time zone. HR's approved leave and outside calendars are not read.
 ⁶ Email for the visit window and on-the-way notice; no reminder before the visit, no SMS.
-⁷ A signed tracking link per request; no portal with visits, quotes and invoices.
+⁷ A signed tracking link per request, and a portal role every customer holds: their own requests, work orders and visits. No quotes, booking or payment there (invoices are ERP's portal page).
 ⁸ Odoo's Community edition is open source; Field Service is part of its Enterprise edition.
 
 ### 🏆 Where Field Service stands out
@@ -435,6 +465,7 @@ Compared with Salesforce Field Service, ServiceTitan, Microsoft Dynamics 365 Fie
 
 ### ✅ Recently shipped
 
+- [x] **0.7.0.** Service levels in working hours with holds and an early warning; technician time off; follow-up work orders; vehicles and tools booked with a visit; a price book of flat-rate tasks and a call-out charge; the customer portal role; the screens for them all.
 - [x] **0.6.4.** Every action says what it promises; planning a job (`schedule`, `suggest_technicians`) is in the catalog for agents.
 - [x] **0.6.3.** Reports group and filter only by fields the caller reads, fall back to a grouping they read, and leave out invoiced and cost columns they may not see.
 - [x] **0.6.2.** The customer links that decide whose units and requests a customer reaches are declared, so moving them in a merge is an administrator's.
@@ -455,22 +486,18 @@ Compared with Salesforce Field Service, ServiceTitan, Microsoft Dynamics 365 Fie
 - [ ] **Quotes and estimates**, with online approval by the customer.
 - [ ] **Take payment on site** (card, pay link or deposit) through a payment provider.
 - [ ] **Job types** with default duration, skills, checklist, priority and price.
-- [ ] **Service levels in working hours** from the platform's calendars and targets.
-- [ ] **Technician time off** and blocked time.
 - [ ] **Reminders before the visit** and an SMS channel.
-- [ ] **Map of jobs and technicians**, with road travel time.
+- [x] **Map of jobs and technicians** (0.8.0, with Maps; road travel time where a router is set up, else estimated).
 
 ### 🔭 Later
 
 **Scheduling**
-- [ ] Auto-scheduling and route optimisation for a whole day.
-- [ ] Live technician location, arrival by geofence and an ETA on the tracking page.
+- [x] Auto-scheduling and route optimisation for a day (0.8.0, with Maps: a proposal a dispatcher applies). A whole week and a re-plan while the day runs are not done.
+- [ ] Arrival by geofence. (Live location while the technician's page is open, and an ETA on the tracking page, shipped in 0.8.0 with Maps; nothing is sent with the page closed.)
 - [ ] Online booking where the customer picks an open slot.
-- [ ] Vehicles, tools and rooms as bookable resources.
 
 **Jobs**
-- [ ] Follow-up and child work orders for multi-step jobs.
-- [ ] Statuses such as On Hold, Awaiting Parts and Needs Quote.
+- [ ] Further statuses such as Awaiting Parts and Needs Quote.
 - [ ] Inspection forms with readings, pass or fail, required photos and conditional questions.
 - [ ] Parts reserved and picked before the visit, and van replenishment from minimum and maximum levels.
 - [ ] Travel time and clock-in recorded as labour for timesheets.
@@ -482,7 +509,7 @@ Compared with Salesforce Field Service, ServiceTitan, Microsoft Dynamics 365 Fie
 - [ ] The job report or invoice sent from the phone as a printed form.
 
 **Money and contracts**
-- [ ] Price book with flat-rate tasks, trip charge, minimum charge and markup tiers.
+- [ ] Minimum charge, after-hours rates and markup tiers on the price book (they need ERP to price a set of lines).
 - [ ] Contract renewals, recurring billing and seasonal plans.
 - [ ] Job profitability and revenue per technician reports.
 

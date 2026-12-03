@@ -88,12 +88,18 @@ pub(crate) fn remember(site: &Arc<dyn Site>, v: Vault) {
 
 /// The key for links in `tenant`, from `version` of Field Service's key (none: the current one). A
 /// closed vault is said plainly to whoever follows a link; why goes to the log.
-async fn key(k: &Kernel, tenant: Uuid, version: Option<i32>) -> Result<Derived> {
+/// Field Service's own handle on the vault for the kernel `k`: it proves which app calls another's operations
+/// (`erp.rs`) and derives the links' key. Kept inside this crate, never handed to another, never logged.
+pub(crate) fn handle(k: &Kernel) -> Result<Vault> {
     let missing =
         || Error::Unavailable("Field Service was registered without its vault handle: register it as the server does, hooks.app(\"field-service\", …)".into());
     let at = address(k.hooks.site(crate::PACKAGE).ok_or_else(missing)?);
     let held = HANDLES.lock().unwrap_or_else(|e| e.into_inner()).iter().rev().find(|(a, _)| *a == at).map(|(_, v)| v.clone());
-    let v = held.ok_or_else(missing)?;
+    held.ok_or_else(missing)
+}
+
+async fn key(k: &Kernel, tenant: Uuid, version: Option<i32>) -> Result<Derived> {
+    let v = handle(k)?;
     let scope = Scope::Workspace(tenant);
     let key = match version {
         Some(n) => v.derive_at(k, scope, LINKS, n).await,

@@ -11,7 +11,7 @@ use async_trait::async_trait;
 use chrono::{Duration, Utc};
 use ferrum_domain::util::{Company, b, company, d, elevated, get, id, money, round, rows, s, set, sys};
 use ferrum_kernel::value::parse_date;
-use ferrum_kernel::{Ctx, Doc, DocHook, Error, FieldError, HookCtx, Kernel, Result, Tx, outbox};
+use ferrum_kernel::{Action, Calendar, Ctx, Doc, DocHook, Error, FieldError, HookCtx, Kernel, Result, Tx, outbox};
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
@@ -50,10 +50,37 @@ fn local_day(ctx: &Ctx, t: Ts) -> chrono::NaiveDate {
 
 // ───────────────────────────── service levels and coverage ─────────────────────────────
 
+/// The spans a work order was on hold, up to `until` (an open hold runs to it).
+fn stops(doc: &Doc, until: Ts) -> Vec<(Ts, Ts)> {
+    rows(doc, "holds")
+        .iter()
+        .filter_map(|h| {
+            let from = ts(h, "from_time")?.min(until);
+            Some((from, ts(h, "to_time").unwrap_or(until).min(until).max(from)))
+        })
+        .filter(|(a, z)| z > a)
+        .collect()
+}
+
+/// The name of the calendar a work order's deadlines count on: its contract's, else the settings'.
+fn calendar_name(settings: &Settings, contract: Option<&Doc>) -> Option<String> {
+    contract.and_then(|c| s(c, "sla_calendar")).map(str::trim).filter(|n| !n.is_empty()).map(str::to_string).or_else(|| settings.sla_calendar.clone())
+}
+
+/// The calendar a work order's deadlines count on, when one is named and still exists.
+pub async fn calendar_of(tx: &mut Tx, tenant: Uuid, settings: &Settings, contract: Option<&Doc>) -> Result<Option<Calendar>> {
+    match calendar_name(settings, contract) {
+        Some(name) => ferrum_kernel::load_calendar(tx, tenant, &name).await,
+        None => Ok(None),
+    }
+}
+
 /// The SLA fields of a work order as of `now`. The clock starts when the problem was reported (a
 /// planned contract visit: at the start of its due day); targets come from the contract when it
-/// sets them, else from the priority's targets in the settings. Cancelling stops the clock.
-pub fn sla_fields(settings: &Settings, contract: Option<&Doc>, doc: &Doc, timezone: &str, now: Ts) -> Doc {
+/// sets them, else from the priority's targets in the settings, and count on `cal`'s open hours
+/// when a calendar is named, without the time the work order was on hold. On hold and not yet
+/// breached it is Paused. Cancelling stops the clock.
+pub fn sla_fields(settings: &Settings, contract: Option<&Doc>, doc: &Doc, timezone: &str, now: Ts, cal: Option<&Calendar>) -> Doc {
     let start = match s(doc, "contract_due_date").and_then(|v| parse_date(v).ok()) {
         Some(day) => Some(logic::local_instant(logic::zone(None, timezone), day, 0)),
         None => ts(doc, "reported_at"),
@@ -66,7 +93,12 @@ pub fn sla_fields(settings: &Settings, contract: Option<&Doc>, doc: &Doc, timezo
     match (start, target("sla_response_hours", |t| t.0), target("sla_resolution_hours", |t| t.1)) {
         (Some(start), Some(r), Some(z)) => {
             let stop = ts(doc, "cancelled_at").unwrap_or(now);
-            let v = logic::sla_verdict(start, r, z, ts(doc, "arrived_at"), ts(doc, "completed_at"), stop);
+            let held = stops(doc, stop);
+            let (response_due, resolution_due) = (logic::due(cal, start, r, &held), logic::due(cal, start, z, &held));
+            let mut v = logic::sla_verdict(start, response_due, resolution_due, ts(doc, "arrived_at"), ts(doc, "completed_at"), stop);
+            if b(doc, "on_hold") && v.status != "Breached" {
+                v.status = "Paused";
+            }
             out.insert("sla_start".into(), ts_value(start));
             out.insert("response_hours".into(), money(r));
             out.insert("resolution_hours".into(), money(z));
@@ -75,9 +107,10 @@ pub fn sla_fields(settings: &Settings, contract: Option<&Doc>, doc: &Doc, timezo
             out.insert("response_breached".into(), json!(v.response_breached));
             out.insert("resolution_breached".into(), json!(v.resolution_breached));
             out.insert("sla_status".into(), json!(v.status));
+            out.insert("sla_calendar".into(), json!(cal.map(|c| c.name.clone())));
         }
         _ => {
-            for f in ["sla_start", "response_hours", "resolution_hours", "response_due", "resolution_due", "sla_status"] {
+            for f in ["sla_start", "response_hours", "resolution_hours", "response_due", "resolution_due", "sla_status", "sla_calendar"] {
                 out.insert(f.into(), Value::Null);
             }
             out.insert("response_breached".into(), json!(false));
@@ -243,6 +276,31 @@ impl DocHook for WorkOrderHook {
                 r.insert("cost_rate".into(), money(d(&technicians[&t], "hourly_cost")));
             }
         }
+        // A task's price is the price book's when it is added (or its task changes), kept after that whatever the
+        // price book says or the caller sends; a task no longer in the price book is not added.
+        let mut task_errors = Vec::new();
+        let mut tasks = rows(doc, "tasks");
+        for (i, r) in tasks.iter_mut().enumerate() {
+            let before = row_by_id(old.as_ref(), "tasks", r);
+            match (&before, id(r, "task")) {
+                (Some(o), t) if id(o, "task") == t => {
+                    r.insert("price".into(), o.get("price").cloned().unwrap_or(Value::Null));
+                }
+                (_, Some(t)) => {
+                    let task = get(k, ctx, hc.tx, "ServiceTask", t).await?;
+                    if before.is_none() && !b(&task, "active") {
+                        task_errors.push(FieldError::new("task", "is no longer in the price book").in_row("tasks", i));
+                    }
+                    r.insert("price".into(), money(d(&task, "price")));
+                }
+                (_, None) => {}
+            }
+        }
+        if !task_errors.is_empty() {
+            return Err(Error::Validation(task_errors));
+        }
+        set(doc, "tasks", Value::Array(tasks.into_iter().map(Value::Object).collect()));
+
         // Parts come from the user's van, else the lead technician's, else the default warehouse.
         let lead_van = match rows(doc, "crew").first().and_then(|c| id(c, "technician")) {
             Some(t) => linked(k, ctx, hc.tx, "Technician", t).await?.and_then(|t| id(&t, "van_warehouse")),
@@ -278,7 +336,8 @@ impl DocHook for WorkOrderHook {
             set(doc, "signed_at", ts_value(now));
         }
 
-        doc.extend(sla_fields(&settings, contract.as_ref(), doc, &ctx.schema.timezone, now));
+        let cal = calendar_of(hc.tx, ctx.tenant, &settings, contract.as_ref()).await?;
+        doc.extend(sla_fields(&settings, contract.as_ref(), doc, &ctx.schema.timezone, now, cal.as_ref()));
         Ok(())
     }
 
@@ -381,7 +440,8 @@ impl DocHook for WorkOrderHook {
         set(doc, "visits", visits);
         set(doc, "first_time_fix", visits == 1);
         let contract = contract_of(hc.kernel, hc.ctx, hc.tx, doc).await?;
-        doc.extend(sla_fields(&settings, contract.as_ref(), doc, &hc.ctx.schema.timezone, now));
+        let cal = calendar_of(hc.tx, hc.ctx.tenant, &settings, contract.as_ref()).await?;
+        doc.extend(sla_fields(&settings, contract.as_ref(), doc, &hc.ctx.schema.timezone, now, cal.as_ref()));
         Ok(())
     }
 
@@ -423,10 +483,18 @@ impl DocHook for WorkOrderHook {
     /// Reverses a completion: the parts go back to stock (the Material Issue is cancelled).
     async fn on_cancel(&self, hc: &mut HookCtx<'_>, doc: &Doc) -> Result<()> {
         let wo = id(doc, "id").ok_or_else(|| Error::internal("work order without id"))?;
-        if let Some(se) = id(doc, "stock_entry")
-            && int(&get(hc.kernel, hc.ctx, hc.tx, "StockEntry", se).await?, "docstatus") == 1
-        {
-            hc.kernel.cancel_tx(&elevated(hc.ctx), hc.tx, "StockEntry", se, None).await?;
+        // The entries ERP made for each part go back through its `cancel_issue`, once each (a repeat answers the same).
+        let mut entries: Vec<Uuid> = rows(doc, "parts").iter().filter_map(|r| id(r, "stock_entry")).collect();
+        entries.extend(id(doc, "stock_entry"));
+        entries.sort();
+        entries.dedup();
+        if !entries.is_empty() {
+            // Giving this work order's own issues back is cancelling it: the right is asked here, before ERP is.
+            hc.ctx.require("ServiceWorkOrder", Action::Cancel)?;
+            let co = company(hc.kernel, hc.ctx, hc.tx, id(doc, "company").ok_or_else(|| Error::field("company", "is required"))?).await?;
+            for se in entries {
+                crate::erp::cancel_issue(hc.kernel, hc.ctx, hc.tx, co.id, wo, se).await?;
+            }
         }
         let mut v = Doc::new();
         v.insert("status".into(), json!("Cancelled"));
@@ -472,6 +540,16 @@ impl DocHook for WorkOrderHook {
                        "first_time_fix": done.get("first_time_fix")})
             }
             "cancel_work_order" => cancel(hc, doc, params).await?,
+            "hold" => hold(hc, doc, params).await?,
+            "create_follow_up" => follow_up(hc, doc, params).await?,
+            "resume" => {
+                require_dispatcher(hc.ctx, "resume work orders")?;
+                let wo = id(doc, "id").ok_or_else(|| Error::internal("work order without id"))?;
+                end_hold(hc.kernel, hc.ctx, hc.tx, doc, Utc::now()).await?;
+                refresh(hc.kernel, hc.ctx, hc.tx, wo, None).await?;
+                let w = get(hc.kernel, hc.ctx, hc.tx, "ServiceWorkOrder", wo).await?;
+                json!({"on_hold": b(&w, "on_hold"), "sla_status": w.get("sla_status"), "response_due": w.get("response_due"), "resolution_due": w.get("resolution_due")})
+            }
             "create_invoice" => invoice::create(hc, doc).await?,
             _ => return Ok(None),
         };
@@ -494,6 +572,8 @@ async fn signature_file_ok(hc: &mut HookCtx<'_>, value: &str) -> Result<bool> {
 /// negative stock) enough stock. The stock engine checks again under its lock when posting;
 /// this answers per row first.
 async fn check_stock(hc: &mut HookCtx<'_>, co: &Company, doc: &Doc) -> Result<Vec<FieldError>> {
+    // The question to ERP below is asked as the engine: only a person who may complete THIS work order gets it asked.
+    hc.ctx.require("ServiceWorkOrder", Action::Submit)?;
     let mut errors = Vec::new();
     let mut need: BTreeMap<(Uuid, Uuid), (Decimal, Vec<usize>)> = BTreeMap::new();
     for (i, r) in rows(doc, "parts").iter().enumerate() {
@@ -506,7 +586,7 @@ async fn check_stock(hc: &mut HookCtx<'_>, co: &Company, doc: &Doc) -> Result<Ve
             errors.push(FieldError::new("warehouse", "choose the warehouse the part comes from").in_row("parts", i));
             continue;
         };
-        let serials = ferrum_app_erp::stock::parse_serials(s(r, "serial_no"));
+        let serials = crate::erp::serials(s(r, "serial_no"));
         if b(&it, "has_serial_no") && Decimal::from(serials.len()) != d(r, "qty") {
             errors.push(
                 FieldError::new(
@@ -526,69 +606,55 @@ async fn check_stock(hc: &mut HookCtx<'_>, co: &Company, doc: &Doc) -> Result<Ve
     if co.allow_negative_stock {
         return Ok(errors);
     }
+    // ERP says what is on hand, for the work order's own parts and warehouses only; the person is told enough or not enough,
+    // never the quantity. A query through the gate reads as the person asking (the platform runs only a change as the
+    // app's use), and a technician reads no stock, so this one question is asked as the engine; nothing but this answer's
+    // enough-or-not leaves it (field-service-STATE.md, "stock_available").
+    let wanted: Vec<(Uuid, Uuid)> = need.keys().copied().collect();
+    let on_hand = crate::erp::available(hc.kernel, &elevated(hc.ctx), hc.tx, co.id, &wanted).await?;
     for ((item, wh), (qty, idxs)) in need {
-        let available: Option<Decimal> = sqlx::query_scalar("select qty from stock_balance where tenant_id = $1 and item_id = $2 and warehouse_id = $3")
-            .bind(hc.ctx.tenant)
-            .bind(item)
-            .bind(wh)
-            .fetch_optional(&mut **hc.tx)
-            .await?;
-        let available = available.unwrap_or_default();
+        let available = on_hand.get(&(item, wh)).copied().unwrap_or_default();
         if available < qty {
             let w = get(hc.kernel, hc.ctx, hc.tx, "Warehouse", wh).await?;
-            let msg =
-                format!("not enough stock in {}: {} available, {} needed", s(&w, "warehouse_name").unwrap_or_default(), available.normalize(), qty.normalize());
+            let msg = format!("not enough stock in {}: {} needed", s(&w, "warehouse_name").unwrap_or_default(), qty.normalize());
             errors.extend(idxs.into_iter().map(|i| FieldError::new("qty", msg.clone()).in_row("parts", i)));
         }
     }
     Ok(errors)
 }
 
-/// The parts of stock items leave stock on a submitted Material Issue (valued by the stock
-/// engine, offset to cost of goods sold); the issued value is written back to each part.
+/// The parts of stock items leave stock through ERP's `issue_stock` (valued and posted by ERP, offset to cost of goods
+/// sold), one call for each part row under a key made of the work order and the row, so completing again, or a retry
+/// after a lost answer, issues once; the value issued is written back to each part and ERP's stock entry is named on it.
 async fn issue_parts(hc: &mut HookCtx<'_>, doc: &Doc) -> Result<()> {
+    // ERP's operation acts under this app's granted use: whether this person may complete THIS work order is asked here, and
+    // only this work order's own parts, from the warehouses its rows name, are sent.
+    hc.ctx.require("ServiceWorkOrder", Action::Submit)?;
     let wo = id(doc, "id").ok_or_else(|| Error::internal("work order without id"))?;
     let co = company(hc.kernel, hc.ctx, hc.tx, id(doc, "company").ok_or_else(|| Error::field("company", "is required"))?).await?;
-    let mut lines = Vec::new();
-    let mut part_rows = Vec::new();
+    let sctx = sys(hc.ctx);
+    let mut total = Decimal::ZERO;
+    let mut first: Option<Uuid> = None;
     for r in rows(doc, "parts") {
         let Some(item) = id(&r, "item") else { continue };
         if !b(&get(hc.kernel, hc.ctx, hc.tx, "Item", item).await?, "is_stock_item") {
             continue;
         }
-        let mut line = json!({"item": item.to_string(), "qty": r.get("qty"), "source_warehouse": r.get("warehouse"),
-                              "serial_no": r.get("serial_no"), "batch_no": r.get("batch_no")});
-        if let Some(cogs) = co.account("cogs_account") {
-            line["expense_account"] = json!(cogs.to_string());
-        }
-        lines.push(line);
-        part_rows.push(id(&r, "id").ok_or_else(|| Error::internal("part without id"))?);
-    }
-    if lines.is_empty() {
-        return Ok(());
-    }
-    let mut input = Doc::new();
-    input.insert("company".into(), json!(co.id.to_string()));
-    input.insert("purpose".into(), json!("Material Issue"));
-    input.insert("posting_date".into(), json!(hc.ctx.today().to_string()));
-    input.insert("posting_time".into(), json!(hc.ctx.now_local().format("%H:%M:%S").to_string()));
-    input.insert("remarks".into(), json!(format!("Parts used on service work order {}", label(doc))));
-    input.insert("items".into(), Value::Array(lines));
-    // The technician needs no stock rights: the engine posts for them, in their name.
-    let ectx = elevated(hc.ctx);
-    let draft = hc.kernel.insert_tx(&ectx, hc.tx, "StockEntry", input).await?;
-    let se = id(&draft, "id").ok_or_else(|| Error::internal("stock entry without id"))?;
-    let posted = hc.kernel.submit_tx(&ectx, hc.tx, "StockEntry", se, None).await?;
-    let sctx = sys(hc.ctx);
-    let mut total = Decimal::ZERO;
-    for (part, line) in part_rows.iter().zip(rows(&posted, "items")) {
+        let part = id(&r, "id").ok_or_else(|| Error::internal("part without id"))?;
+        let warehouse = id(&r, "warehouse").ok_or_else(|| Error::field("warehouse", "choose the warehouse the part comes from"))?;
+        let qty = r.get("qty").cloned().unwrap_or(Value::Null);
+        let line = crate::erp::Line { item, qty: &qty, batch: s(&r, "batch_no"), serial: s(&r, "serial_no") };
+        let issued = crate::erp::issue_stock(hc.kernel, hc.ctx, hc.tx, co.id, warehouse, wo, &label(doc), part, line).await?;
         let mut v = Doc::new();
-        v.insert("cost".into(), money(d(&line, "amount")));
-        total += d(&line, "amount");
-        hc.kernel.set_child_values_tx(&sctx, hc.tx, "ServiceWorkOrder", "parts", *part, v).await?;
+        v.insert("cost".into(), money(issued.value));
+        v.insert("stock_entry".into(), json!(issued.entry.to_string()));
+        hc.kernel.set_child_values_tx(&sctx, hc.tx, "ServiceWorkOrder", "parts", part, v).await?;
+        total += issued.value;
+        first.get_or_insert(issued.entry);
     }
+    let Some(entry) = first else { return Ok(()) };
     let mut v = Doc::new();
-    v.insert("stock_entry".into(), json!(se.to_string()));
+    v.insert("stock_entry".into(), json!(entry.to_string()));
     v.insert("parts_cost".into(), money(total));
     hc.kernel.set_values_tx(&sctx, hc.tx, "ServiceWorkOrder", wo, v).await
 }
@@ -603,7 +669,8 @@ async fn completed_at(hc: &mut HookCtx<'_>, done: Doc, at: Ts) -> Result<Doc> {
     set(&mut doc, "completed_at", ts_value(at));
     let settings = Settings::load(hc.kernel, hc.ctx, hc.tx).await?;
     let contract = contract_of(hc.kernel, hc.ctx, hc.tx, &doc).await?;
-    let mut values = sla_fields(&settings, contract.as_ref(), &doc, &hc.ctx.schema.timezone, at);
+    let cal = calendar_of(hc.tx, hc.ctx.tenant, &settings, contract.as_ref()).await?;
+    let mut values = sla_fields(&settings, contract.as_ref(), &doc, &hc.ctx.schema.timezone, at, cal.as_ref());
     values.insert("completed_at".into(), ts_value(at));
     hc.kernel.set_values_tx(&sys(hc.ctx), hc.tx, "ServiceWorkOrder", wo, delta(&done, values)).await?;
     if let Some(e) = id(&done, "equipment") {
@@ -614,6 +681,107 @@ async fn completed_at(hc: &mut HookCtx<'_>, done: Doc, at: Ts) -> Result<Doc> {
     get(hc.kernel, hc.ctx, hc.tx, "ServiceWorkOrder", wo).await
 }
 
+/// What a follow-up takes from the job it follows (the rest is derived on save, or left out: the checklist, parts,
+/// time, expenses, signature, contract and schedule are the new job's own).
+const FOLLOWED: [&str; 10] =
+    ["company", "customer", "contact_name", "contact_email", "contact_phone", "equipment", "site_address", "latitude", "longitude", "territory"];
+
+/// `create_follow_up`: a new work order for this job's customer and site, naming it, made by the engine in the
+/// caller's name once the caller is found on the job's crew or dispatching (a technician has no right to create
+/// work orders, and must not get one). It is New and counts its service level from now.
+async fn follow_up(hc: &mut HookCtx<'_>, doc: &Doc, params: &Value) -> Result<Value> {
+    appointment::require_crew_or_dispatcher(hc.ctx, doc)?;
+    let job = id(doc, "id").ok_or_else(|| Error::internal("work order without id"))?;
+    let description = params
+        .get("description")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|d| !d.is_empty())
+        .ok_or_else(|| Error::field("description", "say what is to be done"))?;
+    if description.chars().count() > 20000 {
+        return Err(Error::field("description", "at most 20000 characters"));
+    }
+    let choice = |key: &str, options: &[&str]| -> Result<Option<String>> {
+        match params.get(key).and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty()) {
+            Some(v) if options.contains(&v) => Ok(Some(v.to_string())),
+            Some(_) => Err(Error::field(key, format!("use one of: {}", options.join(", ")))),
+            None => Ok(None),
+        }
+    };
+    let work_type = choice("work_type", &["Repair", "Installation", "Maintenance", "Inspection"])?;
+    let priority = choice("priority", &logic::PRIORITIES)?;
+    let mut input = Doc::new();
+    for f in FOLLOWED {
+        if has(doc, f) {
+            input.insert(f.into(), doc.get(f).cloned().unwrap_or(Value::Null));
+        }
+    }
+    let skills: Vec<Value> = rows(doc, "required_skills").iter().filter_map(|r| r.get("skill").cloned()).map(|skill| json!({"skill": skill})).collect();
+    input.insert("required_skills".into(), Value::Array(skills));
+    input.insert("description".into(), json!(description));
+    input.insert("work_type".into(), json!(work_type.as_deref().or(s(doc, "work_type"))));
+    input.insert("priority".into(), json!(priority.as_deref().or(s(doc, "priority"))));
+    input.insert("parent_work_order".into(), json!(job.to_string()));
+    let made = hc.kernel.insert_tx(&elevated(hc.ctx), hc.tx, "ServiceWorkOrder", input).await?;
+    Ok(ferrum_domain::flow::created("ServiceWorkOrder", &made))
+}
+
+/// Reasons a work order waits (the `reason` options of `ServiceWorkOrderHold`).
+const HOLD_REASONS: [&str; 3] = ["Waiting for Customer", "Waiting for Parts", "Other"];
+
+/// `hold`: the work order waits (for the customer, for parts) from now, and its service-level clock stops
+/// until it is resumed. Its visits are not changed. Once at a time: the action's condition, under its row lock.
+async fn hold(hc: &mut HookCtx<'_>, doc: &Doc, params: &Value) -> Result<Value> {
+    require_dispatcher(hc.ctx, "put work orders on hold")?;
+    let wo = id(doc, "id").ok_or_else(|| Error::internal("work order without id"))?;
+    let reason =
+        params.get("reason").and_then(Value::as_str).filter(|r| HOLD_REASONS.contains(r)).ok_or_else(|| Error::field("reason", "choose why it waits"))?;
+    let note = params.get("note").and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty());
+    if note.is_some_and(|n| n.chars().count() > 300) {
+        return Err(Error::field("note", "at most 300 characters"));
+    }
+    let mut holds = rows(doc, "holds");
+    let mut row = Doc::new();
+    row.insert("reason".into(), json!(reason));
+    row.insert("note".into(), json!(note));
+    row.insert("from_time".into(), ts_value(Utc::now()));
+    row.insert("held_by".into(), json!(hc.ctx.email.to_lowercase()));
+    holds.push(row);
+    let sctx = sys(hc.ctx);
+    hc.kernel.set_child_rows_tx(&sctx, hc.tx, "ServiceWorkOrder", "holds", wo, holds.into_iter().map(fresh_row).collect()).await?;
+    hc.kernel.set_values_tx(&sctx, hc.tx, "ServiceWorkOrder", wo, Doc::from_iter([("on_hold".to_string(), json!(true))])).await?;
+    refresh(hc.kernel, hc.ctx, hc.tx, wo, None).await?;
+    let w = get(hc.kernel, hc.ctx, hc.tx, "ServiceWorkOrder", wo).await?;
+    Ok(json!({"on_hold": b(&w, "on_hold"), "sla_status": w.get("sla_status")}))
+}
+
+/// A hold row as written again (the table is rewritten whole): its values without the row's own keys.
+fn fresh_row(r: Doc) -> Doc {
+    ["reason", "note", "from_time", "to_time", "held_by"].iter().map(|f| (f.to_string(), r.get(*f).cloned().unwrap_or(Value::Null))).collect()
+}
+
+/// Ends a work order's open hold at `at` (never before it began), when it is on hold. Resuming, arriving and
+/// cancelling end it; the caller re-judges the service level.
+pub(crate) async fn end_hold(k: &Kernel, ctx: &Ctx, tx: &mut Tx, doc: &Doc, at: Ts) -> Result<()> {
+    if !b(doc, "on_hold") {
+        return Ok(());
+    }
+    let wo = id(doc, "id").ok_or_else(|| Error::internal("work order without id"))?;
+    let holds: Vec<Doc> = rows(doc, "holds")
+        .into_iter()
+        .map(|mut h| {
+            if s(&h, "to_time").is_none() {
+                let end = ts(&h, "from_time").map_or(at, |from| at.max(from));
+                h.insert("to_time".into(), ts_value(end));
+            }
+            fresh_row(h)
+        })
+        .collect();
+    let sctx = sys(ctx);
+    k.set_child_rows_tx(&sctx, tx, "ServiceWorkOrder", "holds", wo, holds).await?;
+    k.set_values_tx(&sctx, tx, "ServiceWorkOrder", wo, Doc::from_iter([("on_hold".to_string(), json!(false))])).await
+}
+
 async fn cancel(hc: &mut HookCtx<'_>, doc: &Doc, params: &Value) -> Result<Value> {
     require_dispatcher(hc.ctx, "cancel work orders")?;
     let wo = id(doc, "id").ok_or_else(|| Error::internal("work order without id"))?;
@@ -622,6 +790,7 @@ async fn cancel(hc: &mut HookCtx<'_>, doc: &Doc, params: &Value) -> Result<Value
         return Err(Error::field("reason", "at most 2000 characters"));
     }
     let told = appointment::cancel_open(hc.kernel, hc.ctx, hc.tx, wo).await?;
+    end_hold(hc.kernel, hc.ctx, hc.tx, doc, Utc::now()).await?;
     let mut v = Doc::new();
     v.insert("status".into(), json!("Cancelled"));
     v.insert("cancelled_at".into(), ts_value(Utc::now()));
@@ -684,9 +853,10 @@ pub async fn refresh(k: &Kernel, ctx: &Ctx, tx: &mut Tx, wo: Uuid, exclude: Opti
     if int(&doc, "docstatus") == 0 {
         let settings = Settings::load(k, ctx, tx).await?;
         let contract = contract_of(k, ctx, tx, &doc).await?;
+        let cal = calendar_of(tx, ctx.tenant, &settings, contract.as_ref()).await?;
         let mut merged = doc.clone();
         merged.extend(values.clone());
-        values.extend(sla_fields(&settings, contract.as_ref(), &merged, &ctx.schema.timezone, Utc::now()));
+        values.extend(sla_fields(&settings, contract.as_ref(), &merged, &ctx.schema.timezone, Utc::now(), cal.as_ref()));
     }
     let changed = delta(&doc, values);
     if !changed.is_empty() {
@@ -702,7 +872,8 @@ pub async fn refresh(k: &Kernel, ctx: &Ctx, tx: &mut Tx, wo: Uuid, exclude: Opti
 pub async fn refresh_slas(k: &Kernel, ctx: &Ctx) -> Result<usize> {
     let mut tx = k.db.tenant_tx(ctx.tenant).await?;
     let ids: Vec<Uuid> = sqlx::query_scalar(
-        "select id from e_service_work_order where tenant_id = $1 and docstatus = 0 and status <> 'Cancelled' and sla_start is not null and ( \
+        "select id from e_service_work_order where tenant_id = $1 and docstatus = 0 and status <> 'Cancelled' and sla_start is not null \
+           and not coalesce(on_hold, false) and ( \
            (arrived_at is null and not response_breached and response_due - (response_due - sla_start) / 4 <= now()) \
            or (completed_at is null and not resolution_breached and resolution_due - (resolution_due - sla_start) / 4 <= now())) \
          order by id limit 5000",
@@ -713,6 +884,8 @@ pub async fn refresh_slas(k: &Kernel, ctx: &Ctx) -> Result<usize> {
     let settings = Settings::load(k, ctx, &mut tx).await?;
     tx.commit().await?;
     let ent = k.entity(ctx, "ServiceWorkOrder")?;
+    // Each named calendar is read once per run.
+    let mut calendars: HashMap<String, Option<Calendar>> = HashMap::new();
     let mut changed = 0;
     for chunk in ids.chunks(100) {
         let mut tx = k.db.tenant_tx(ctx.tenant).await?;
@@ -722,10 +895,22 @@ pub async fn refresh_slas(k: &Kernel, ctx: &Ctx) -> Result<usize> {
                 continue;
             }
             let contract = contract_of(k, ctx, &mut tx, &doc).await?;
-            let values = delta(&doc, sla_fields(&settings, contract.as_ref(), &doc, &ctx.schema.timezone, Utc::now()));
+            let cal = match calendar_name(&settings, contract.as_ref()) {
+                Some(name) => {
+                    if !calendars.contains_key(&name) {
+                        let loaded = ferrum_kernel::load_calendar(&mut tx, ctx.tenant, &name).await?;
+                        calendars.insert(name.clone(), loaded);
+                    }
+                    calendars.get(&name).cloned().flatten()
+                }
+                None => None,
+            };
+            let values = delta(&doc, sla_fields(&settings, contract.as_ref(), &doc, &ctx.schema.timezone, Utc::now(), cal.as_ref()));
             if values.is_empty() {
                 continue;
             }
+            // What the change replaced, as the kernel's own `updated` events carry it, so a condition can compare.
+            let was: Doc = values.keys().map(|f| (f.clone(), doc.get(f).cloned().unwrap_or(Value::Null))).collect();
             let breached = values.get("sla_status") == Some(&json!("Breached"));
             k.set_values_tx(ctx, &mut tx, "ServiceWorkOrder", wo, values).await?;
             if breached {
@@ -738,7 +923,7 @@ pub async fn refresh_slas(k: &Kernel, ctx: &Ctx) -> Result<usize> {
             }
             let fresh = ferrum_kernel::store::load(&mut tx, &ctx.schema, &ent, ctx.tenant, wo, false).await?;
             let payload = json!({"entity": "ServiceWorkOrder", "id": wo, "event": "updated", "actor": Value::Null, "depth": ctx.depth,
-                                 "request_id": ctx.request_id, "doc": fresh});
+                                 "request_id": ctx.request_id, "doc": fresh, "was": was});
             outbox::enqueue(&mut tx, ctx.tenant, "ServiceWorkOrder.updated", Some("ServiceWorkOrder"), Some(wo), payload).await?;
             changed += 1;
         }
@@ -758,6 +943,8 @@ mod tests {
         Settings {
             labour_item: None,
             expense_item: None,
+            callout_item: None,
+            callout_charge: Decimal::ZERO,
             labour_step: 1,
             speed_kmh: Decimal::from(40),
             default_duration: 60,
@@ -770,6 +957,7 @@ mod tests {
             tracking_days: 30,
             sla,
             default_hours: vec![],
+            sla_calendar: None,
         }
     }
 
@@ -784,25 +972,90 @@ mod tests {
     #[test]
     fn targets_come_from_the_contract_else_the_priority() {
         let wo = doc(json!({"priority": "High", "reported_at": "2026-11-02T08:00:00.000Z"}));
-        let f = sla_fields(&settings(), None, &wo, "UTC", t("2026-11-02T09:00:00Z"));
+        let f = sla_fields(&settings(), None, &wo, "UTC", t("2026-11-02T09:00:00Z"), None);
         assert_eq!(
             (f["response_due"].clone(), f["resolution_due"].clone(), f["sla_status"].clone()),
             (json!("2026-11-02T12:00:00.000Z"), json!("2026-11-03T08:00:00.000Z"), json!("On Track"))
         );
         let contract = doc(json!({"sla_response_hours": "2", "sla_resolution_hours": "0"}));
-        let f = sla_fields(&settings(), Some(&contract), &wo, "UTC", t("2026-11-02T10:30:00Z"));
+        let f = sla_fields(&settings(), Some(&contract), &wo, "UTC", t("2026-11-02T10:30:00Z"), None);
         assert_eq!((f["response_hours"].clone(), f["resolution_hours"].clone()), (json!("2"), json!("24")), "0 falls back to the priority");
         assert_eq!((f["response_breached"].clone(), f["sla_status"].clone()), (json!(true), json!("Breached")));
         let low = doc(json!({"priority": "Low", "reported_at": "2026-11-02T08:00:00.000Z"}));
-        let none = sla_fields(&settings(), None, &low, "UTC", t("2026-11-09T09:00:00Z"));
+        let none = sla_fields(&settings(), None, &low, "UTC", t("2026-11-09T09:00:00Z"), None);
         assert_eq!((none["sla_status"].clone(), none["response_breached"].clone()), (Value::Null, json!(false)), "no target, no verdict");
         // A planned visit's clock starts on its due day, in the workspace's zone.
         let planned = doc(json!({"priority": "High", "reported_at": "2026-10-20T08:00:00.000Z", "contract_due_date": "2026-11-02"}));
-        let f = sla_fields(&settings(), None, &planned, "Asia/Kolkata", t("2026-11-01T00:00:00Z"));
+        let f = sla_fields(&settings(), None, &planned, "Asia/Kolkata", t("2026-11-01T00:00:00Z"), None);
         assert_eq!(f["sla_start"], json!("2026-11-01T18:30:00.000Z"));
         // Cancelling stops the clock.
         let cancelled = doc(json!({"priority": "High", "reported_at": "2026-11-02T08:00:00.000Z", "cancelled_at": "2026-11-02T09:00:00.000Z"}));
-        assert_eq!(sla_fields(&settings(), None, &cancelled, "UTC", t("2026-11-05T00:00:00Z"))["sla_status"], json!("On Track"));
+        assert_eq!(sla_fields(&settings(), None, &cancelled, "UTC", t("2026-11-05T00:00:00Z"), None)["sla_status"], json!("On Track"));
         assert_eq!(Decimal::from_str("4").unwrap(), settings().sla["High"].0);
+    }
+
+    /// Monday to Friday, 09:00 to 17:00 in London.
+    fn office() -> Calendar {
+        let day = vec![("09:00".to_string(), "17:00".to_string())];
+        Calendar {
+            name: "office".into(),
+            zone: "Europe/London".into(),
+            weekends: vec!["sat".into(), "sun".into()],
+            holidays: Default::default(),
+            revision: 1,
+            hours: Some(["mon", "tue", "wed", "thu", "fri"].iter().map(|d| (d.to_string(), day.clone())).collect()),
+            exceptions: Default::default(),
+        }
+    }
+
+    #[test]
+    fn plain_hours_are_as_before() {
+        let wo = doc(json!({"priority": "High", "reported_at": "2026-11-02T08:00:00.000Z"}));
+        let f = sla_fields(&settings(), None, &wo, "UTC", t("2026-11-02T09:00:00Z"), None);
+        assert_eq!((f["response_due"].clone(), f["resolution_due"].clone()), (json!("2026-11-02T12:00:00.000Z"), json!("2026-11-03T08:00:00.000Z")));
+        assert_eq!(f["sla_calendar"], Value::Null);
+    }
+
+    #[test]
+    fn working_hours_skip_the_night_and_the_weekend() {
+        // Friday 6 November 2026, 16:00 in London (GMT): one hour left that day, three on Monday.
+        let wo = doc(json!({"priority": "High", "reported_at": "2026-11-06T16:00:00.000Z"}));
+        let f = sla_fields(&settings(), None, &wo, "UTC", t("2026-11-06T16:30:00Z"), Some(&office()));
+        assert_eq!((f["response_due"].clone(), f["sla_calendar"].clone()), (json!("2026-11-09T12:00:00.000Z"), json!("office")));
+    }
+
+    #[test]
+    fn a_hold_moves_the_deadline_by_its_length() {
+        let held = |to: Value| {
+            doc(json!({"priority": "High", "reported_at": "2026-11-02T08:00:00.000Z", "on_hold": to.is_null(),
+            "holds": [{"reason": "Waiting for Parts", "from_time": "2026-11-02T09:00:00.000Z", "to_time": to}]}))
+        };
+        let f = sla_fields(&settings(), None, &held(json!("2026-11-02T11:00:00.000Z")), "UTC", t("2026-11-02T11:30:00Z"), None);
+        assert_eq!((f["response_due"].clone(), f["sla_status"].clone()), (json!("2026-11-02T14:00:00.000Z"), json!("On Track")));
+        let open = sla_fields(&settings(), None, &held(Value::Null), "UTC", t("2026-11-02T10:00:00Z"), None);
+        assert_eq!((open["response_due"].clone(), open["sla_status"].clone()), (json!("2026-11-02T13:00:00.000Z"), json!("Paused")));
+    }
+
+    #[test]
+    fn a_breach_stays_a_breach_on_hold() {
+        let wo = doc(json!({"priority": "High", "reported_at": "2026-11-02T08:00:00.000Z", "on_hold": true,
+            "holds": [{"reason": "Other", "from_time": "2026-11-02T13:00:00.000Z"}]}));
+        let f = sla_fields(&settings(), None, &wo, "UTC", t("2026-11-02T15:00:00Z"), None);
+        assert_eq!((f["response_breached"].clone(), f["sla_status"].clone()), (json!(true), json!("Breached")));
+    }
+
+    #[test]
+    fn a_held_arrival_is_judged_by_when_it_happened() {
+        // Due at noon; the phone arrived at 11:00 and sent it at 14:00.
+        let wo = doc(json!({"priority": "High", "reported_at": "2026-11-02T08:00:00.000Z", "arrived_at": "2026-11-02T11:00:00.000Z"}));
+        let f = sla_fields(&settings(), None, &wo, "UTC", t("2026-11-02T14:00:00Z"), Some(&office()));
+        assert_eq!(f["response_breached"], json!(false));
+    }
+
+    #[test]
+    fn a_planned_visit_still_starts_on_its_day() {
+        let planned = doc(json!({"priority": "High", "reported_at": "2026-10-20T08:00:00.000Z", "contract_due_date": "2026-11-02"}));
+        let f = sla_fields(&settings(), None, &planned, "Asia/Kolkata", t("2026-11-01T00:00:00Z"), Some(&office()));
+        assert_eq!(f["sla_start"], json!("2026-11-01T18:30:00.000Z"));
     }
 }

@@ -270,7 +270,7 @@ async fn scenario() {
     ferrum_kernel::vault::open(&db, opener, false).await.expect("the vault");
     let mut packages = ferrum_domain::packages().expect("platform packages");
     packages.extend(ferrum_app_erp::packages().expect("ERP's packages"));
-    packages.extend(ferrum_app_field_service::packages().expect("app packages"));
+    packages.extend(ferrum_app_field_service::packages().expect("app packages").into_iter().filter(|p| p.name() != "field_service_maps"));
     let catalog = Catalog::from_packages(packages).expect("catalog");
     let mut hooks = HookRegistry::default();
     ferrum_domain::register(&mut hooks);
@@ -284,6 +284,8 @@ async fn scenario() {
         ferrum_app_field_service::register(h);
         links = Some(h.vault());
     });
+    // The packages the app owns: what its `uses` of ERP's operations are judged by.
+    hooks.own("field-service", &["field_service".to_string()]);
     let links = links.expect("Field Service's handle");
     for source in ferrum_app_field_service::reports() {
         ferrum_domain::reports::add_source(source);
@@ -645,7 +647,7 @@ async fn scenario() {
     let short = alice_u.try_act("ServiceWorkOrder", wo1, "complete", json!({})).await;
     match &short {
         Err(Error::Validation(e)) => {
-            assert!(e.iter().any(|f| f.message == "not enough stock in Van Alice: 2 available, 3 needed" && f.row == Some(("parts".into(), 1))), "{e:?}")
+            assert!(e.iter().any(|f| f.message == "not enough stock in Van Alice: 3 needed" && f.row == Some(("parts".into(), 1))), "{e:?}")
         }
         other => panic!("three valves from a van with two: {other:?}"),
     }
@@ -715,10 +717,7 @@ async fn scenario() {
     }
     assert_eq!(invoices.len(), 1, "four clicks at once make one invoice");
     let made_for_wo = admin
-        .count(
-            "select count(*) from e_sales_invoice where tenant_id = $1 and remarks like '%' || (select number from e_service_work_order where id = $2) || '%'",
-            wo1,
-        )
+        .count("select count(*) from e_sales_invoice where tenant_id = $1 and reference_entity = 'ServiceWorkOrder' and reference_id = $2::text", wo1)
         .await;
     assert_eq!(made_for_wo, 1);
     let posted = admin.submit("SalesInvoice", invoices[0]).await;

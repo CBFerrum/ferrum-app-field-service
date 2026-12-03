@@ -29,6 +29,8 @@ import {
 } from "./board";
 import { Drawer, type DrawerOps } from "./Drawer";
 import { Grid, type Held, type Hover, type LaneOps, type Slot } from "./Lanes";
+import { canMap, MapPane, MapToggle } from "./MapPane";
+import { PlanDay } from "./PlanPanel";
 import { Queue, QueueCard } from "./Queue";
 import { Failure, Stale } from "./Stale";
 import { Week } from "./Week";
@@ -93,6 +95,8 @@ export function Dispatch() {
   const [search, setSearch] = useState("");
   const [perHour, setPerHour] = useState(storedZoom);
   const [rail, setRail] = useState(true);
+  const [mapOn, setMapOn] = useState(false);
+  const [planning, setPlanning] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [held, setHeld] = useState<Held | null>(null);
   const [hover, setHover] = useState<Hover | null>(null);
@@ -212,8 +216,8 @@ export function Dispatch() {
   };
   const between = (s: Slot) => `${clock(s.start, zone)}–${clock(s.end, zone)}`;
 
-  const assign: DrawerOps["assign"] = (job, lane, slot) =>
-    attempt(lane, (b) => withJobScheduled(b, job.work_order, lane, slot.start, slot.end), () => scheduleJob(job.work_order, [lane], slot.start, slot.end), tr("{number} is with {lane}, {slot}. Dispatch it to tell them.", { number: job.number, lane: laneName(lane), slot: between(slot) }));
+  const assign: DrawerOps["assign"] = (job, lane, slot, resources) =>
+    attempt(lane, (b) => withJobScheduled(b, job.work_order, lane, slot.start, slot.end), () => scheduleJob(job.work_order, [lane], slot.start, slot.end, resources), tr("{number} is with {lane}, {slot}. Dispatch it to tell them.", { number: job.number, lane: laneName(lane), slot: between(slot) }));
   const relocate: DrawerOps["relocate"] = (visit, from, to, slot, add) =>
     attempt(
       to,
@@ -555,6 +559,12 @@ export function Dispatch() {
           <button type="button" className="btn btn-default btn-md" aria-pressed={rail} onClick={() => setRail(!rail)}>
             {tr("Waiting jobs")}
           </button>
+          <MapToggle board={board} on={mapOn} onToggle={() => setMapOn(!mapOn)} />
+          {canPlan && canMap(board) && !week && (
+            <button type="button" className="btn btn-default btn-md" aria-pressed={planning} onClick={() => setPlanning(!planning)}>
+              {tr("Plan the day")}
+            </button>
+          )}
           {canPlan && toSend.length > 0 && (
             <Button variant="primary" loading={sending} onClick={() => void dispatchAll()} title={tr("Tell the technicians about every visit that is planned but not sent")}>
               {tr("Dispatch {length}", { length: toSend.length })}
@@ -564,6 +574,8 @@ export function Dispatch() {
       </header>
       {q.error && board && <Stale error={q.error} onRetry={() => void q.refetch()} />}
       {me && !canPlan && <Alert tone="info">{tr("You can look at the board. Planning is for dispatchers and service managers.")}</Alert>}
+      {board && mapOn && canMap(board) && <MapPane board={board} />}
+      {board && planning && canPlan && canMap(board) && !week && <PlanDay day={day} territory={territory} zone={zone} canApply={canPlan} />}
       {body}
       {held && hover && board && <DropTip board={board} hover={hover} held={held} verdict={verdict} waiting={!!probeKey && (settled !== probeKey || probe.isFetching)} tip={tip} />}
     </div>

@@ -13,6 +13,7 @@ import type { Board, Lane } from "./board";
 import { flush } from "./held";
 import { actionDigest, hold, keepDay, keptDay, refusals, stepKey, unreachable, waiting as heldSteps, type Waiting } from "./offline";
 import { Refused } from "./Refused";
+import { SharingSwitch } from "./Sharing";
 import { arrange, changes, type Details, directionsUrl, laneOf, nextStep, type Seen, seen, type Stop, telUrl, waiting } from "./journey";
 import { slaChip } from "./sla";
 import { Failure, Stale } from "./Stale";
@@ -292,6 +293,7 @@ export function Day() {
         </div>
       </header>
       {q.error && q.data && <Stale error={q.error} onRetry={() => void q.refetch()} />}
+      {q.data?.lane && <SharingSwitch technician={q.data.lane.technician} zone={zone} />}
       {q.data?.offline && (
         <Alert tone="info" action={<Button size="sm" icon="refresh" onClick={() => void q.refetch()}>{tr("Try again")}</Button>}>
           {placed(tr("No connection: your day as it was at {p1}. What you do is sent when the connection is back."), { p1: isolate(clock(Date.parse(q.data.offline), zone)) })}

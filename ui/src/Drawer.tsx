@@ -9,7 +9,7 @@ import { api, docPath, t, isolate } from "@ferrum/client";
 import { Alert, Badge, Button, Icon, ListSkeleton, Spinner } from "@ferrum/kit";
 import type { Doc } from "@ferrum/records";
 import { suggest, type Suggestion } from "./api";
-import { type Board, isBusy, isMovable, type Job, lengthOf, STEP, type Visit } from "./board";
+import { type Board, isBusy, isMovable, type Job, lengthOf, type Resource, STEP, type Visit } from "./board";
 import type { Slot } from "./Lanes";
 import { slaChip } from "./sla";
 import { priorityTone, tone } from "./status";
@@ -17,7 +17,7 @@ import { clock, fromWallInput, MINUTE, span, stamp, wallInput } from "./time";
 
 export interface DrawerOps {
   /** Each resolves to the reason it was refused, or null when it was done. */
-  assign: (job: Job, lane: string, slot: Slot) => Promise<string | null>;
+  assign: (job: Job, lane: string, slot: Slot, resources?: string[]) => Promise<string | null>;
   relocate: (visit: Visit, from: string, to: string, slot: Slot, add: boolean) => Promise<string | null>;
   dispatch: (visit: Visit) => Promise<string | null>;
   cancel: (visit: Visit) => Promise<string | null>;
@@ -44,6 +44,7 @@ function Plan({
   crew,
   mode,
   busy,
+  resources,
   onPick,
 }: {
   workOrder: string;
@@ -53,9 +54,12 @@ function Plan({
   crew: string[];
   mode: "job" | "visit";
   busy: boolean;
-  onPick: (s: Suggestion, slot: Slot, add: boolean) => void;
+  /** The resources a new visit may hold (the board's), or none to choose from. */
+  resources?: Resource[];
+  onPick: (s: Suggestion, slot: Slot, add: boolean, resources?: string[]) => void;
 }) {
   const [when, setWhen] = useState(wallInput(firstStart, zone));
+  const [chosen, setChosen] = useState<string[]>([]);
   const [length, setLength] = useState(minutes);
   const start = fromWallInput(when, zone);
   const end = start != null && length >= STEP ? start + length * MINUTE : null;
@@ -78,6 +82,25 @@ function Plan({
           <input className="input" type="number" min={STEP} step={STEP} value={length} onChange={(e) => setLength(Number(e.target.value))} />
         </label>
       </div>
+      {resources && (
+        <fieldset className="fs-plan-res">
+          <legend className="field-label">{t("Resources")}</legend>
+          {resources.length === 0 ? (
+            <p className="muted">{t("No resources kept")}</p>
+          ) : (
+            resources.map((r) => (
+              <label key={r.id} className="row">
+                <input
+                  type="checkbox"
+                  checked={chosen.includes(r.id)}
+                  onChange={(e) => setChosen((c) => (e.target.checked ? [...c, r.id] : c.filter((x) => x !== r.id)))}
+                />
+                {isolate(r.name)} <span className="faint">{isolate(r.kind)}</span>
+              </label>
+            ))
+          )}
+        </fieldset>
+      )}
       {end == null ? (
         <p className="muted">{t("Choose a start and how long it takes.")}</p>
       ) : ranked.error ? (
@@ -102,7 +125,7 @@ function Plan({
                 </div>
                 <div className="fs-suggest-act">
                   {mode === "job" ? (
-                    <Button size="sm" variant={s.eligible ? "primary" : "default"} disabled={busy} onClick={() => onPick(s, slot, false)}>
+                    <Button size="sm" variant={s.eligible ? "primary" : "default"} disabled={busy} onClick={() => onPick(s, slot, false, chosen)}>
                       {s.eligible ? t("Assign") : t("Assign anyway")}
                     </Button>
                   ) : on ? (
@@ -323,7 +346,8 @@ export function Drawer({
             crew={[]}
             mode="job"
             busy={busy}
-            onPick={(s, slot) => void run(() => ops.assign(job, s.technician, slot))}
+            resources={(board.resources ?? []).filter((r) => r.active)}
+            onPick={(s, slot, _add, kept) => void run(() => ops.assign(job, s.technician, slot, kept))}
           />
         )}
         {canPlan && visit && moving && (
