@@ -403,20 +403,14 @@ fn only_a_dispatcher_plans_and_applies() {
             let r = w.shop.try_act(&w.shop.alice_u, "FieldServiceSettings", w.shop.settings, action, json!({"plan": plan})).await;
             assert!(r.is_err(), "{action}: {r:?}");
         }
-        // Another app's plan, or a plan Maps holds for something else, is not shown.
-        let alien = w
-            .kit
-            .k
-            .insert(
-                &w.manager,
-                "RoutePlan",
-                obj(json!({"plan_date": today().to_string(), "time_zone": "UTC", "subject_entity": "Trip", "subject_id": "x",
-                                                      "problem": {"vehicles": [], "jobs": []}})),
-            )
-            .await;
-        if let Ok(alien) = alien {
-            let r = w.shop.try_act(&w.shop.dispatcher, "FieldServiceSettings", w.shop.settings, "plan_result", json!({"plan": alien["id"]})).await;
-            assert!(r.is_err(), "{r:?}");
+        // A plan Maps holds for something else (another app's) is not shown, nor applied.
+        let plan_id: Uuid = plan.parse().expect("a plan id");
+        let own = w.shop.try_act(&w.shop.dispatcher, "FieldServiceSettings", w.shop.settings, "plan_result", json!({"plan": plan})).await;
+        assert!(own.is_ok(), "its own plan is shown: {own:?}");
+        w.shop.exec("update e_route_plan set subject_entity = 'Trip' where tenant_id = $1 and id = $2", plan_id).await;
+        for action in ["plan_result", "apply_plan"] {
+            let r = w.shop.try_act(&w.shop.dispatcher, "FieldServiceSettings", w.shop.settings, action, json!({"plan": plan})).await;
+            assert!(r.is_err(), "{action}: {r:?}");
         }
     });
 }
