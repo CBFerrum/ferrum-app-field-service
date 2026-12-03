@@ -8,7 +8,8 @@ import { Link, useNavigate } from "react-router";
 import { type FieldError, t, isolate } from "@ferrum/client";
 import { Alert, Badge, Button, confirmDialog, Icon, SaveStatus, toast } from "@ferrum/kit";
 import { directionsUrl, nextStep, rescheduled, telUrl, waiting } from "./journey";
-import { gaps, type Gap, type Rules } from "./job";
+import { reason, openInspection } from "./api";
+import { gaps, type Gap, inspection, readings, type Rules } from "./job";
 import { scrollBehavior } from "./motion";
 import { Photos, Signoff } from "./Proof";
 import { sentence } from "./reason";
@@ -55,6 +56,60 @@ export function Refusals({ list }: { list: FieldError[] }) {
 
 function jump(section: Gap["section"]) {
   document.getElementById(section)?.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
+}
+
+/** The job's inspection form (with Forms): opened by its one link, then its readings once answered. Never queued without a
+ *  connection: the form is Forms' page. */
+export function Inspection({ ctx }: { ctx: Ctx }) {
+  const { doc } = ctx;
+  const state = inspection(doc as Parameters<typeof inspection>[0]);
+  const [busy, setBusy] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null);
+  if (state === "none") return null;
+  const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+  const open = async () => {
+    setBusy(true);
+    setRefused(null);
+    try {
+      const out = await openInspection(ctx.id);
+      window.open(out.link, "_blank", "noopener");
+    } catch (e) {
+      setRefused(reason(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const at = text(doc.fsf_inspected_at);
+  const lines = readings(doc.fsf_readings);
+  return (
+    <section className="fs-sec" id="inspection" aria-label={t("Inspection")}>
+      <h2 className="fs-sec-h">{t("Inspection")}</h2>
+      {refused && <Alert tone="error">{isolate(refused)}</Alert>}
+      {state === "answered" ? (
+        <>
+          <p className="muted">{t("Inspection answered {time}", { time: at ? `${dayLabel(dayOf(Date.parse(at), ctx.zone))}, ${clock(Date.parse(at), ctx.zone)}` : "" })}</p>
+          {lines.length > 0 && (
+            <dl className="fs-readings">
+              {lines.map(([k, v]) => (
+                <div key={k}>
+                  <dt>{isolate(k)}</dt>
+                  <dd>{isolate(v)}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
+        </>
+      ) : (
+        <>
+          {state === "open" && <p className="muted">{t("Not answered yet")}</p>}
+          <Button variant={state === "closed" ? "primary" : "default"} loading={busy} disabled={offline} title={offline ? t("Needs a connection") : undefined} onClick={() => void open()}>
+            {state === "closed" ? t("Open inspection form") : t("Continue the inspection")}
+          </Button>
+          {offline && <p className="faint">{t("Needs a connection")}</p>}
+        </>
+      )}
+    </section>
+  );
 }
 
 export function JobSheet({ v }: { v: View }) {
@@ -209,6 +264,7 @@ export function JobSheet({ v }: { v: View }) {
       <Time ctx={ctx} />
       <Expenses ctx={ctx} />
       <Photos ctx={ctx} />
+      <Inspection ctx={ctx} />
       <Signoff ctx={ctx} />
 
       {/* The one step the job offers next, always in reach. */}

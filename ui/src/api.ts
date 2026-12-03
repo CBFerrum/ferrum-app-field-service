@@ -134,3 +134,7 @@ export interface Applied {
 /** Applies a plan once: the same key answers the same receipt however often it is sent. */
 export const applyPlan = (settings: string, plan: string) =>
   api.post<Applied>(docPath("FieldServiceSettings", settings, "actions", "apply_plan"), { plan }, { idempotencyKey: `apply:${plan}`, idempotencyDigest: plan });
+
+/** Opens the job's inspection form (Forms): its one link, made on the first press and the same after. */
+export const openInspection = (workOrder: string) =>
+  api.post<{ link: string; opened: boolean }>(docPath("ServiceWorkOrder", workOrder, "actions", "open_inspection"), {}, { idempotencyKey: `inspection:${crypto.randomUUID()}` });

@@ -248,3 +248,18 @@ export function history(doc: {
   mark(doc.cancelled_at, t("Job cancelled"));
   return out.sort((a, b) => a.at - b.at);
 }
+
+/** Where a job's inspection form stands: none named, opened by link and not answered, or answered. */
+export type Inspection = "none" | "closed" | "open" | "answered";
+
+export function inspection(doc: { fsf_form?: string | null; fsf_link?: string | null; fsf_response?: string | null }): Inspection {
+  if (!doc.fsf_form) return "none";
+  if (doc.fsf_response) return "answered";
+  return doc.fsf_link ? "open" : "closed";
+}
+
+/** An answered inspection's readings as lines to show: each question's key and its answer, a nested answer as JSON text. */
+export function readings(raw: unknown): [string, string][] {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return [];
+  return Object.entries(raw as Record<string, unknown>).map(([k, v]) => [k, v === null || v === undefined ? "" : typeof v === "object" ? JSON.stringify(v) : String(v)]);
+}

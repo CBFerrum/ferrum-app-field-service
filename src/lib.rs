@@ -18,6 +18,7 @@ mod appointment;
 mod contract;
 mod dispatch;
 mod erp;
+mod inspection;
 mod invoice;
 mod logic;
 mod maps;
@@ -63,11 +64,18 @@ pub fn register(hooks: &mut HookRegistry) {
             .register("FieldServiceSettings", Arc::new(maps::Planning))
             .add_event_sink(Arc::new(maps::Sink));
     });
+    // The connector with Forms: only where Field Service and Forms is installed.
+    hooks.scoped(&[inspection::PACKAGE.to_string()], |h| {
+        h.register("ServiceWorkOrder", Arc::new(inspection::Inspect)).add_event_sink(Arc::new(inspection::Readings));
+    });
 }
 
 /// The manifest of the connector app with Maps (`connectors/maps/app.yaml`): its package is `field_service_maps`, its
 /// code this crate's. It ships with Field Service.
 pub const CONNECTOR_MANIFEST: &str = include_str!("../connectors/maps/app.yaml");
+
+/// The manifest of the connector app with Forms (`connectors/forms/app.yaml`): its package is `field_service_forms`.
+pub const FORMS_CONNECTOR_MANIFEST: &str = include_str!("../connectors/forms/app.yaml");
 
 /// This app's reports.
 pub fn reports() -> Vec<Arc<dyn ReportSource>> {

@@ -12,9 +12,15 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use uuid::Uuid;
 
-/// This app's packages but the connector with Maps, which depends on an app these suites do not boot.
+/// This app's base package without its connectors (with Maps, Forms, Sign, Finance, Payments), each of which depends on an
+/// app these suites do not boot.
 pub fn without_maps() -> std::result::Result<Vec<ferrum_meta::Package>, ferrum_meta::MetaError> {
-    Ok(ferrum_app_field_service::packages()?.into_iter().filter(|p| p.name() != "field_service_maps").collect())
+    with(&[])
+}
+
+/// This app's base package and the connector packages named (their other apps booted beside it by the suite).
+pub fn with(connectors: &[&str]) -> std::result::Result<Vec<ferrum_meta::Package>, ferrum_meta::MetaError> {
+    Ok(ferrum_app_field_service::packages()?.into_iter().filter(|p| p.name() == "field_service" || connectors.contains(&p.name())).collect())
 }
 
 pub const ZONE: &str = "Europe/London";

@@ -6,6 +6,8 @@
 
 **An erasure clears coordinates too (platform N7).** A personal-data erasure now also empties a request's, a work order's and a piece of equipment's `latitude` and `longitude`, and a technician's home position (`portal_it::a_customers_contact_and_site_location_are_erased_on_request`).
 
+**Inspections through Forms (S11-C7a).** A new connector app, `field-service-forms` 0.1.0 (package `field_service_forms` 0.1.0, `FORMS_CONNECTOR_MANIFEST`, `requires: {field-service: ">=0.9", forms: ">=0.9"}`): a checklist template names a published form of Forms, a work order with that template carries it, and its technician opens it on the job by one link (`open_inspection`; Forms' `send_survey` with delivery Link, key `inspection:{work_order}:{form}`). When it is answered, the answers come back onto the work order as `fsf_readings` (once per event, the latest revision only), and the settings may require it before completion. The job sheet has an Inspection section. Tests `forms_it` (9).
+
 ## 0.8.0
 
 Needs Field Service 0.7.0's platform. A **connector app with Maps**, `field-service-maps` 0.1.0 (package `field_service_maps` 0.1.0), shipped in this repository (`connectors/maps/app.yaml`, `CONNECTOR_MANIFEST`) and offered where Field Service and Maps (>= 0.1) are both installed. Without it, nothing here changes: the board, the technician suggestions and the customer's tracking page are as they were (a test proves it), and the board has no `positions` key, which is how the screens know to hide the map. Field Service itself gains no database change and no new dependency on Maps (Maps is a development dependency for the tests only; every call is `Kernel::call_tx` on a `uses` of the connector's package).

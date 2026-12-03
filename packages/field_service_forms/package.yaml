@@ -1,0 +1,40 @@
+package: field_service_forms
+version: 0.1.0
+label: Field Service and Forms
+description: "A job's inspection is a form of Forms: the technician opens it from the work order, and what was answered is kept on the work order as its readings."
+depends: [field_service, forms]
+field_prefix: fsf_
+# What this connector asks of Forms (src/inspection.rs): one invitation by link per work order and form, and the answers of the response it is told about.
+uses:
+  - {capability: forms.form.send_survey, version: "^0.2"}
+  - {capability: forms.form_response.read, version: "^0.2"}
+
+overlays:
+  - entity: ServiceChecklistTemplate
+    ops:
+      - {op: add_field, column: true, field: {name: fsf_form, type: link, to: Form, label: Inspection Form, description: "A published form (Forms) a technician fills on a job with this checklist: readings, conditions, photos"}}
+  - entity: FieldServiceSettings
+    ops:
+      - {op: add_field, column: true, field: {name: fsf_require_inspection, type: check, label: Require the Inspection Form, description: "A work order that names an inspection form is completed only once the form is answered"}}
+  - entity: ServiceWorkOrder
+    ops:
+      - {op: add_field, column: true, field: {name: fsf_form, type: link, to: Form, label: Inspection Form, no_copy: true, description: "Taken from the checklist template when it is chosen; cannot change once the inspection was opened"}}
+      - {op: add_field, column: true, field: {name: fsf_invitation, type: data, max_length: 36, read_only: true, hidden: true, no_copy: true}}
+      - {op: add_field, column: true, field: {name: fsf_link, type: data, max_length: 1000, read_only: true, hidden: true, no_copy: true}}
+      - {op: add_field, column: true, field: {name: fsf_response, type: link, to: FormResponse, read_only: true, no_copy: true, label: Inspection}}
+      - {op: add_field, column: true, field: {name: fsf_revision, type: int, read_only: true, hidden: true, no_copy: true}}
+      - {op: add_field, column: true, field: {name: fsf_inspected_at, type: datetime, read_only: true, no_copy: true, label: Inspected At}}
+      - {op: add_field, field: {name: fsf_readings, type: json, read_only: true, no_copy: true, label: Readings, description: "Question key to answer, as the inspection form was answered"}}
+      - op: add_action
+        action:
+          name: open_inspection
+          label: Open Inspection Form
+          docstatus: [0]
+          permission: write
+          condition: "doc.fsf_form != null && (doc.status == 'Dispatched' || doc.status == 'En Route' || doc.status == 'On Site')"
+          contract:
+            effect: transactional_action
+            retention_days: 1
+            returns: {type: object, properties: {link: {type: string}, opened: {type: boolean}}}
+            completion: "The work order's one inspection link exists and is returned: the first call makes it (opened true), every later call answers the same link; nothing is mailed"
+            agent: {money: false, destructive: false, decides: false}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { billed, costs, elapsed, fitWithin, gaps, history, hoursText, isImage, margin, progress, serialNote, serials, steps, stopped, toggled } from "./job";
+import { billed, costs, elapsed, fitWithin, gaps, history, hoursText, inspection, isImage, margin, progress, readings, serialNote, serials, steps, stopped, toggled } from "./job";
 
 const task = (id: string, done: boolean, required = true) => ({ id, task: id, required, done });
 
@@ -122,5 +122,25 @@ describe("what happened to a job", () => {
     const events = history({ completed_at: "2026-11-02T11:00:00Z", reported_at: "2026-11-02T08:00:00Z", arrived_at: "2026-11-02T09:30:00Z", signed_at: "2026-11-02T10:55:00Z", signed_by: "Pat Morgan" });
     expect(events.map((e) => e.text)).toEqual(["Problem reported", "Technician arrived on site", "Signed by Pat Morgan", "Job completed"]);
     expect(history({})).toEqual([]);
+  });
+});
+
+describe("a job's inspection form", () => {
+  it("says where it stands", () => {
+    expect(inspection({})).toBe("none");
+    expect(inspection({ fsf_form: "f1" })).toBe("closed");
+    expect(inspection({ fsf_form: "f1", fsf_link: "https://x/f/a?i=t" })).toBe("open");
+    expect(inspection({ fsf_form: "f1", fsf_link: "https://x/f/a?i=t", fsf_response: "r1" })).toBe("answered");
+  });
+
+  it("lists the readings, a nested answer as JSON text", () => {
+    expect(readings({ pressure: 4.2, condition: "Worn", photos: ["/files/1"], none: null })).toEqual([
+      ["pressure", "4.2"],
+      ["condition", "Worn"],
+      ["photos", '["/files/1"]'],
+      ["none", ""],
+    ]);
+    expect(readings(null)).toEqual([]);
+    expect(readings([1])).toEqual([]);
   });
 });

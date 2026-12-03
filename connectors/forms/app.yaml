@@ -1,0 +1,17 @@
+# Field Service's connector with Forms: a job's inspection is a published form of Forms the technician opens from the work
+# order, and what was answered is kept on the work order as its readings. Offered where both are installed; ships with
+# Field Service.
+id: field-service-forms
+name: Field Service and Forms
+version: 0.1.0
+publisher: cbferrum
+summary: Open a job's inspection form from the work order and keep its readings on it
+categories: [support, productivity]
+license: AGPL-3.0-only
+homepage: https://github.com/CBFerrum/ferrum-app-field-service
+support: https://github.com/CBFerrum/ferrum-app-field-service/issues
+runtime: native
+platform: ">=0.4.0, <0.5"
+requires: {field-service: ">=0.9", forms: ">=0.9"}
+packages: [field_service_forms]
+uninstall: ask

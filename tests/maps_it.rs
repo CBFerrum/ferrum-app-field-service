@@ -17,9 +17,18 @@ use uuid::Uuid;
 
 static KIT: OnceCell<Kit> = OnceCell::const_new();
 
+/// Field Service with its connector with Maps (the other connectors' apps are not booted here).
+fn with_maps() -> std::result::Result<Vec<ferrum_meta::Package>, ferrum_meta::MetaError> {
+    with(&["field_service_maps"])
+}
+
 async fn kit() -> &'static Kit {
     KIT.get_or_init(|| async {
-        let apps = [app!("erp", ferrum_app_erp), app!("maps", ferrum_app_maps), app!("field-service", ferrum_app_field_service)];
+        let apps = [
+            app!("erp", ferrum_app_erp),
+            app!("maps", ferrum_app_maps),
+            App { id: "field-service", packages: with_maps, register: ferrum_app_field_service::register, reports: ferrum_app_field_service::reports },
+        ];
         let settings =
             KernelSettings { connection_hosts: vec!["127.0.0.1".into()], public_url: Some("https://ferrum.example.test".into()), ..Default::default() };
         Kit::boot_with(&database("FERRUM_FIELD_SERVICE_TEST_DATABASE_URL"), &apps, Vec::new(), settings).await
