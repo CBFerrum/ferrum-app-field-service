@@ -516,6 +516,8 @@
 - name: ServiceContract
   label: Service Contract
   kind: document
+  # Its submit and cancel move money later through Finance where the memberships connector is installed.
+  agent: {money: false, decides: false, sends: false, external: [submit, cancel]}
   module: field_service
   submittable: true
   company_scoped: true

@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.9.0 (unreleased)
+## 0.9.0
+
+Field Service 0.9.0 (package `field_service` 0.3.0) with four new connector apps shipped in this repository, each offered where Field Service and its other app are both installed, and each with a suite proving a workspace without it works as before: `field-service-forms` (`requires: {field-service: ">=0.9", forms: ">=0.9"}`), `field-service-sign` (`requires: {field-service: ">=0.9", sign: ">=0.6"}`), `field-service-memberships` (`requires: {field-service: ">=0.9", finance: ">=0.14"}`) and `field-service-payments` (`requires: {field-service: ">=0.9", payments: ">=0.3"}`). Service Contract's agent block says its submit and cancel reach Finance (`external: [submit, cancel]`). The server lists the four manifests (`FORMS_CONNECTOR_MANIFEST`, `SIGN_CONNECTOR_MANIFEST`, `MEMBERSHIPS_MANIFEST`, `PAYMENTS_CONNECTOR_MANIFEST`) beside Maps'. Every new action asks for write: no read-action registry row.
 
 **Customers told by template, by e-mail and by text (S2-FS1).** Every message to a customer is one of seven templates of the package (`field_service.visit_scheduled`, `visit_reminder`, `on_the_way`, `work_done`, `request_received`, `request_tracking`, `request_rejected`), sent through the platform's messages: the workspace edits the wording and adds languages in Settings, Message templates. Each goes by e-mail and, where a number was given for the job (the work order's or its request's, never the customer master's) and the workspace has a text channel, by text. New: a reminder before the visit (`reminder_hours` in the settings, 24 by default, 0 for none; once per visit, again after a move) and a note when the work is done. Nothing of the Mail app is written any more (no `Communication`). Tests `messages_it` (7).
 

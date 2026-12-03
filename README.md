@@ -404,7 +404,7 @@ Compared with Salesforce Field Service, ServiceTitan, Microsoft Dynamics 365 Fie
 | Requests become work orders | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Public request form | ✅ | 🟡 | ✅ | 🟡 | ✅ | 🟡 |
 | Customer tracking link | ✅ | ✅ | ✅ | 🟡 | ✅ | 🟡 |
-| Checklist, parts, labour, expenses, signature on a job | ✅ | ✅ | ✅ | ✅ | 🟡 | ✅ |
+| Checklist, parts, labour, expenses, signature on a job | ✅¹⁰ | ✅ | ✅ | ✅ | 🟡 | ✅ |
 | Drag-and-drop dispatch board | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Technician ranking by skill, territory, hours and travel | ✅ | ✅ | ✅ | ✅ | 🟡 | 🟡 |
 | Auto-scheduling and route optimisation | 🟡 | ✅ | ✅ | ✅ | 🟡 | ❌ |
@@ -420,7 +420,7 @@ Compared with Salesforce Field Service, ServiceTitan, Microsoft Dynamics 365 Fie
 | Price book, flat-rate tasks and memberships | 🟡³ | ✅ | ✅ | ✅ | 🟡 | ✅ |
 | Take payment on site | 🟡⁹ | 🟡 | ✅ | 🟡 | ✅ | 🟡 |
 | Invoice from completed work | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Inspection forms with readings and conditional questions | 🟡⁴ | ✅ | ✅ | ✅ | 🟡 | ✅ |
+| Inspection forms with readings and conditional questions | ✅⁴ | ✅ | ✅ | ✅ | 🟡 | ✅ |
 | Technician time off, shifts and blocked time | ✅⁵ | ✅ | ✅ | ✅ | 🟡 | ✅ |
 | Follow-up and child work orders | ✅ | ✅ | 🟡 | ✅ | 🟡 | 🟡 |
 | Vehicles and tools as bookable resources | ✅ | ✅ | 🟡 | ✅ | ❌ | 🟡 |
@@ -435,13 +435,14 @@ Compared with Salesforce Field Service, ServiceTitan, Microsoft Dynamics 365 Fie
 
 ¹ An installable web app that works offline, not an app-store app.
 ² Response and resolution times count the open hours of a named working calendar (the workspace's or the contract's); a job on hold stops the clock; a quarter-left rule marks At Risk and tells the job's creator.
-³ Flat-rate tasks from a price book (the price each had when added) and a call-out charge per visit; other lines come from ERP's price lists and pricing rules. No minimum charge, after-hours rate or membership yet.
-⁴ Checklist tasks with required and done flags; no readings, pass or fail, photo-per-item or conditional questions.
+³ Flat-rate tasks from a price book (the price each had when added) and a call-out charge per visit; other lines come from ERP's price lists and pricing rules. With Finance, memberships: a contract billed as a subscription, its member discount off what is not free while it is paid up (`memberships_it`). No minimum charge or after-hours rate yet.
+⁴ Checklist tasks with required and done flags; with Forms, a checklist template names an inspection form (readings, conditions, photos, conditional questions as Forms has them) the technician opens from the job, its answers kept on the work order and required before completion where the settings say so (`forms_it`).
 ⁵ Leave, sickness, training and vehicle service as dated blocks no visit can be booked into; weekly working hours in the technician's own time zone. HR's approved leave and outside calendars are not read.
 ⁶ The visit window, a reminder before the visit (hours set in the settings), the on-the-way notice with the follow link, and a note when the work is done, by e-mail and by text where a number was given for the job, as templates the workspace edits (`messages_it`). A real text provider's run is the workspace's own set-up (tested with Telecom's simulator).
 ⁷ A signed tracking link per request, and a portal role every customer holds: their own requests, work orders and visits. No quotes, booking or payment there (invoices are ERP's portal page).
 ⁸ Odoo's Community edition is open source; Field Service is part of its Enterprise edition.
 ⁹ With Payments: a pay link the customer opens, or cash recorded on a manual account (`payments_it`); no QR code, no card reader.
+¹⁰ The customer's signature drawn on the phone; with Sign, a certificate-backed signature of the work report signed in person on the technician's device, the sealed PDF kept on the work order (`sign_it`).
 
 ### 🏆 Where Field Service stands out
 
@@ -455,9 +456,8 @@ Compared with Salesforce Field Service, ServiceTitan, Microsoft Dynamics 365 Fie
 ### 🚧 Where the leaders are still ahead
 
 - 🗺️ **Maps, road travel times and live location**, and automatic scheduling and route optimisation.
-- 💳 **Quotes, price books and payment on site.**
+- 💳 **Quotes, a QR code to pay and a card reader on site.**
 - 📲 **Native apps, online booking and customer portals.**
-- 📝 **Inspection forms** with readings, and technician time off.
 - 🧩 **Depth**: job types, follow-up jobs, bookable vehicles and tools, years of vertical templates.
 
 > [!NOTE]
@@ -467,6 +467,7 @@ Compared with Salesforce Field Service, ServiceTitan, Microsoft Dynamics 365 Fie
 
 ### ✅ Recently shipped
 
+- [x] **0.9.0.** Customers told by template, by e-mail and text, with a reminder before the visit and a note when done; an erasure clears coordinates; with Forms, inspections; with Sign, the customer's certificate signature in person; with Finance, memberships; with Payments, payment on site by link or cash.
 - [x] **0.7.0.** Service levels in working hours with holds and an early warning; technician time off; follow-up work orders; vehicles and tools booked with a visit; a price book of flat-rate tasks and a call-out charge; the customer portal role; the screens for them all.
 - [x] **0.6.4.** Every action says what it promises; planning a job (`schedule`, `suggest_technicians`) is in the catalog for agents.
 - [x] **0.6.3.** Reports group and filter only by fields the caller reads, fall back to a grouping they read, and leave out invoiced and cost columns they may not see.
@@ -500,7 +501,7 @@ Compared with Salesforce Field Service, ServiceTitan, Microsoft Dynamics 365 Fie
 
 **Jobs**
 - [ ] Further statuses such as Awaiting Parts and Needs Quote.
-- [ ] Inspection forms with readings, pass or fail, required photos and conditional questions.
+- [x] Inspection forms with readings and conditional questions (0.9.0, with Forms).
 - [ ] Parts reserved and picked before the visit, and van replenishment from minimum and maximum levels.
 - [ ] Travel time and clock-in recorded as labour for timesheets.
 

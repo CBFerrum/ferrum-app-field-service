@@ -254,7 +254,7 @@ with `Accept: text/html` a small page (no scripts) instead. `Referrer-Policy: no
 ## Maintenance (every minute)
 
 Per active tenant with the package: plan due contract visits (above); expire active contracts
-whose end date has passed; re-judge the SLA of open work orders past a quarter-left point of a
+whose end date has passed; remind customers of visits starting within `reminder_hours` (once per visit); re-judge the SLA of open work orders past a quarter-left point of a
 pending deadline, under their row lock — a new breach notifies the crew and the work order's
 creator, and verdict changes are published as `ServiceWorkOrder.updated` for automations and
 webhooks. Idempotent and safe to run concurrently.
@@ -271,3 +271,21 @@ All carry the caller's record scopes; costs show only to roles with the `costing
 | `fs_technician_utilization` | from/to, territory | available hours (working hours in each technician's zone), scheduled, worked, billable hours, utilization %, billable %, jobs completed; technicians see their own row |
 | `fs_parts_consumption` | from/to (completed), company, warehouse | per item: quantity, under warranty or contract, billable, cost, work orders |
 | `fs_contract_revenue` | company, customer | per contract: value, work orders, completed, invoiced work (submitted invoices before tax), revenue, labour and parts cost, margin |
+
+## Messages and documents
+
+Customers are told through the platform's messages, in templates the workspace edits (Settings, Message templates):
+`field_service.visit_scheduled`, `visit_reminder` (maintenance, `reminder_hours` before the start, once per visit and again
+after a move), `on_the_way`, `work_done`, `request_received`, `request_tracking`, `request_rejected`; by e-mail and, where a
+number was given for the job and a text channel exists, by text. The document `field_service.work_report` is the customer's
+work report (no price, no cost, no work notes).
+
+## Connectors (each its own app, shipped in this repository)
+
+| App | Package | With | Adds |
+|---|---|---|---|
+| `field-service-maps` | `field_service_maps` | Maps | addresses found, the day planned, positions shared, customers following their technician |
+| `field-service-forms` | `field_service_forms` | Forms | `fsf_form` on checklist templates and work orders, `open_inspection`, readings back from the answered form |
+| `field-service-sign` | `field_service_sign` | Sign | `sign_off`, `sign_off_link`, `withdraw_sign_off`: the work report signed in person, the sealed PDF on the work order |
+| `field-service-memberships` | `field_service_memberships` | Finance | a contract's plan billed as a subscription, the member discount on its work orders' invoices |
+| `field-service-payments` | `field_service_payments` | Payments | `take_payment` (a pay link), `record_cash` (a manual account), the payment's state on the work order |

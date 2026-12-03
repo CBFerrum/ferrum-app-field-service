@@ -231,14 +231,25 @@ mod tests {
         let mut all = ferrum_domain::packages().expect("platform packages");
         all.extend(ferrum_app_erp::packages().expect("ERP's packages"));
         let ours = super::packages().expect("app packages parse");
-        assert_eq!(ours.iter().map(|p| p.name()).collect::<Vec<_>>(), ["field_service", "field_service_maps"]);
+        assert_eq!(
+            ours.iter().map(|p| p.name()).collect::<Vec<_>>(),
+            ["field_service", "field_service_forms", "field_service_maps", "field_service_memberships", "field_service_payments", "field_service_sign"]
+        );
         assert_eq!(ours[0].sql.len(), 3, "the exclusion constraints and the time-off index ship with the package");
-        // The connector with Maps is checked in the suite that installs Maps beside it (its package depends on Maps).
-        all.extend(ours.into_iter().filter(|p| p.name() != super::maps::PACKAGE));
+        // The connectors are checked in the suites that install their other apps beside them (each depends on one).
+        all.extend(ours.into_iter().filter(|p| p.name() == super::PACKAGE));
         ferrum_meta::Catalog::from_packages(all).expect("the app's metadata validates with the platform's");
         assert!(super::MANIFEST.contains("id: field-service") && super::MANIFEST.contains("packages: [field_service]"));
         ferrum_apps::AppManifest::parse(super::CONNECTOR_MANIFEST).expect("connectors/maps/app.yaml");
         assert!(super::CONNECTOR_MANIFEST.contains("packages: [field_service_maps]"));
+        ferrum_apps::AppManifest::parse(super::FORMS_CONNECTOR_MANIFEST).expect("connectors/forms/app.yaml");
+        assert!(super::FORMS_CONNECTOR_MANIFEST.contains("packages: [field_service_forms]"));
+        ferrum_apps::AppManifest::parse(super::SIGN_CONNECTOR_MANIFEST).expect("connectors/sign/app.yaml");
+        assert!(super::SIGN_CONNECTOR_MANIFEST.contains("packages: [field_service_sign]"));
+        ferrum_apps::AppManifest::parse(super::MEMBERSHIPS_MANIFEST).expect("connectors/memberships/app.yaml");
+        assert!(super::MEMBERSHIPS_MANIFEST.contains("packages: [field_service_memberships]"));
+        ferrum_apps::AppManifest::parse(super::PAYMENTS_CONNECTOR_MANIFEST).expect("connectors/payments/app.yaml");
+        assert!(super::PAYMENTS_CONNECTOR_MANIFEST.contains("packages: [field_service_payments]"));
     }
 
     #[test]
