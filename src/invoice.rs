@@ -18,6 +18,8 @@ use uuid::Uuid;
 /// missing in the settings). Reads only.
 pub async fn lines(k: &Kernel, ctx: &Ctx, tx: &mut Tx, wo: &Doc, settings: &Settings) -> Result<Vec<Value>> {
     let tz = crate::logic::zone(None, &ctx.schema.timezone);
+    // A member's discount (with Finance, while the contract's subscription is paid up) on what is not free.
+    let member = crate::memberships::discount(k, ctx, tx, wo).await?;
     let cover = if b(wo, "under_warranty") {
         "under warranty".to_string()
     } else {
@@ -44,6 +46,7 @@ pub async fn lines(k: &Kernel, ctx: &Ctx, tx: &mut Tx, wo: &Doc, settings: &Sett
         if free {
             line["discount_percent"] = json!("100");
         }
+        member_off(&mut line, member);
         out.push(line);
     }
     let free_labour = b(wo, "labour_covered");
@@ -55,8 +58,10 @@ pub async fn lines(k: &Kernel, ctx: &Ctx, tx: &mut Tx, wo: &Doc, settings: &Sett
         if free_labour {
             desc.push_str(&format!(" — {cover}"));
         }
-        out.push(json!({"item": item, "qty": money(d(r, "qty")), "description": desc, "price_list_rate": money(d(r, "price")),
-                        "discount_percent": if free_labour { "100" } else { "0" }}));
+        let mut line = json!({"item": item, "qty": money(d(r, "qty")), "description": desc, "price_list_rate": money(d(r, "price")),
+                              "discount_percent": if free_labour { "100" } else { "0" }});
+        member_off(&mut line, member);
+        out.push(line);
     }
     for r in rows(wo, "labour").iter().filter(|r| b(r, "billable") && d(r, "hours") > Decimal::ZERO) {
         let item = settings.labour_item.ok_or_else(|| Error::invalid("set the labour item in Field Service Settings to invoice labour"))?;
@@ -77,6 +82,7 @@ pub async fn lines(k: &Kernel, ctx: &Ctx, tx: &mut Tx, wo: &Doc, settings: &Sett
         if d(r, "bill_rate") > Decimal::ZERO {
             line["price_list_rate"] = money(d(r, "bill_rate"));
         }
+        member_off(&mut line, member);
         out.push(line);
     }
     for r in rows(wo, "expenses").iter().filter(|r| b(r, "billable")) {
@@ -91,13 +97,27 @@ pub async fn lines(k: &Kernel, ctx: &Ctx, tx: &mut Tx, wo: &Doc, settings: &Sett
     let visits = wo.get("visits").and_then(Value::as_i64).unwrap_or(0);
     if settings.callout_charge > Decimal::ZERO && visits > 0 {
         let item = settings.callout_item.ok_or_else(|| Error::invalid("set the call-out item in Field Service Settings to invoice call-outs"))?;
-        out.push(json!({"item": item.to_string(), "qty": visits.to_string(), "price_list_rate": money(settings.callout_charge),
-                        "discount_percent": if free_labour { "100" } else { "0" }}));
+        let mut line = json!({"item": item.to_string(), "qty": visits.to_string(), "price_list_rate": money(settings.callout_charge),
+                              "discount_percent": if free_labour { "100" } else { "0" }});
+        member_off(&mut line, member);
+        out.push(line);
     }
     if out.is_empty() {
         return Err(Error::invalid("nothing to invoice: the work order has no parts, tasks, billable labour, billable expenses or call-outs"));
     }
     Ok(out)
+}
+
+/// A member's discount on a line that is not free (warranty or cover keep it at 100%), said in its description.
+fn member_off(line: &mut Value, member: Decimal) {
+    if member <= Decimal::ZERO || line.get("discount_percent").and_then(Value::as_str) == Some("100") {
+        return;
+    }
+    let pct = member.normalize();
+    line["discount_percent"] = json!(pct.to_string());
+    if let Some(desc) = line.get("description").and_then(Value::as_str) {
+        line["description"] = json!(format!("{desc} — member discount {pct}%"));
+    }
 }
 
 /// ERP's draft invoice for the work order (`erp.rs`, `draft_invoice`: once per work order and attempt, in this

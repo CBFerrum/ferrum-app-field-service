@@ -1,0 +1,18 @@
+package: field_service_memberships
+version: 0.1.0
+label: Field Service Memberships
+description: "A service contract with a subscription plan is billed every period by Finance while the contract runs, and its member discount comes off billable parts and labour while the subscription is paid up."
+depends: [field_service, finance]
+field_prefix: fsmb_
+uses:
+  - {capability: finance.subscription.create, version: "^0.3"}
+  - {capability: finance.subscription.cancel_subscription, version: "^0.3"}
+  - {capability: finance.subscription.read, version: "^0.3"}
+
+overlays:
+  - entity: ServiceContract
+    ops:
+      - {op: add_field, column: true, field: {name: fsmb_plan, type: link, to: SubscriptionPlan, label: Subscription Plan, description: "Billed every period while the contract runs"}}
+      - {op: add_field, column: true, field: {name: fsmb_subscription, type: link, to: Subscription, label: Subscription, read_only: true, no_copy: true}}
+      - {op: add_field, column: true, field: {name: fsmb_member_discount, type: percent, min: "0", max: "100", label: Member Discount (%), description: "Off billable parts and labour of the contract's work orders while its subscription is paid up"}}
+      - {op: add_section, after: contract_value, section: {label: Membership, fields: [fsmb_plan, fsmb_subscription, fsmb_member_discount]}}

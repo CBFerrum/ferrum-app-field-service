@@ -1,0 +1,17 @@
+# Field Service's connector with Finance (ERP's add-on): a service contract with a subscription plan is billed every
+# period as a subscription, and its member discount comes off billable parts and labour while it is paid up. Offered where
+# both are installed; ships with Field Service.
+id: field-service-memberships
+name: Field Service Memberships
+version: 0.1.0
+publisher: cbferrum
+summary: Bill service contracts as subscriptions and give members their discount
+categories: [support, productivity]
+license: AGPL-3.0-only
+homepage: https://github.com/CBFerrum/ferrum-app-field-service
+support: https://github.com/CBFerrum/ferrum-app-field-service/issues
+runtime: native
+platform: ">=0.4.0, <0.5"
+requires: {field-service: ">=0.9", finance: ">=0.14"}
+packages: [field_service_memberships]
+uninstall: ask

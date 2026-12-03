@@ -22,6 +22,7 @@ mod inspection;
 mod invoice;
 mod logic;
 mod maps;
+mod memberships;
 mod notify;
 mod reports;
 mod request;
@@ -73,6 +74,10 @@ pub fn register(hooks: &mut HookRegistry) {
     hooks.scoped(&[signoff::PACKAGE.to_string()], |h| {
         h.register("ServiceWorkOrder", Arc::new(signoff::SignOff)).add_event_sink(Arc::new(signoff::SignEvents));
     });
+    // The connector with Finance: only where Field Service Memberships is installed.
+    hooks.scoped(&[memberships::PACKAGE.to_string()], |h| {
+        h.register("ServiceContract", Arc::new(memberships::Membership));
+    });
 }
 
 /// The manifest of the connector app with Maps (`connectors/maps/app.yaml`): its package is `field_service_maps`, its
@@ -84,6 +89,10 @@ pub const FORMS_CONNECTOR_MANIFEST: &str = include_str!("../connectors/forms/app
 
 /// The manifest of the connector app with Sign (`connectors/sign/app.yaml`): its package is `field_service_sign`.
 pub const SIGN_CONNECTOR_MANIFEST: &str = include_str!("../connectors/sign/app.yaml");
+
+/// The manifest of the connector app with Finance (`connectors/memberships/app.yaml`): its package is
+/// `field_service_memberships`.
+pub const MEMBERSHIPS_MANIFEST: &str = include_str!("../connectors/memberships/app.yaml");
 
 /// This app's reports.
 pub fn reports() -> Vec<Arc<dyn ReportSource>> {
