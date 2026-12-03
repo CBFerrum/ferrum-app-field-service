@@ -320,7 +320,8 @@ Reports carry each person's record scopes. Costs show only to roles with the cos
 - **Service Manager.** Runs settings, technicians and costs, contracts, requests, work orders and appointments, and invoices.
 - **Dispatcher.** Takes requests, plans, schedules and dispatches, keeps the installed base. Cannot see costs.
 - **Technician.** Works only their own jobs and visits, and files requests.
-- **Personal data.** Requests for a person's data find service requests, work orders and technicians by email and phone.
+- **Personal data.** Requests for a person's data find service requests, work orders and technicians by email and phone;
+  an erasure clears the contact, the site address and its coordinates, and a technician's home position.
 - **Languages.** Arabic and Hindi words, record names and report names, with right-to-left layout.
 - **Assistant.** The Ferrum assistant knows the work order states and suggests questions such as "Which work orders
   are on today, and who has them?"

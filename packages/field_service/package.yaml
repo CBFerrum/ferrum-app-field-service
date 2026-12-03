@@ -23,10 +23,10 @@ modules:
 
 # What a personal-data request exports and erases for a site contact (their email).
 personal_data:
-  - {entity: ServiceRequest, match: contact_email, phone: contact_phone, erase: [contact_name, contact_email, contact_phone, site_address, source_ip]}
-  - {entity: ServiceWorkOrder, match: contact_email, phone: contact_phone, erase: [contact_name, contact_email, contact_phone, site_address, signed_by]}
-  - {entity: Technician, match: user_email, phone: phone, name: technician_name, erase: [user_email, phone]}
-  - {entity: CustomerEquipment, match: customer, erase: [site_address]}
+  - {entity: ServiceRequest, match: contact_email, phone: contact_phone, erase: [contact_name, contact_email, contact_phone, site_address, source_ip, latitude, longitude]}
+  - {entity: ServiceWorkOrder, match: contact_email, phone: contact_phone, erase: [contact_name, contact_email, contact_phone, site_address, signed_by, latitude, longitude]}
+  - {entity: Technician, match: user_email, phone: phone, name: technician_name, erase: [user_email, phone, home_latitude, home_longitude]}
+  - {entity: CustomerEquipment, match: customer, erase: [site_address, latitude, longitude]}
 roles:
   - name: Service Manager
     description: Runs field service — settings, technicians and their costs, contracts, requests, work orders, appointments — and invoices completed work.

@@ -145,6 +145,10 @@ fn a_customers_contact_and_site_location_are_erased_on_request() {
             for field in ["contact_name", "contact_email", "contact_phone", "site_address"] {
                 assert!(doc.get(field).is_none_or(|v| v.is_null() || v.as_str() == Some("")), "{what}: {field} is erased: {doc:?}");
             }
+            // The coordinates were 51.5, -0.12: the site's position goes with its address (platform N7).
+            for field in ["latitude", "longitude"] {
+                assert!(doc.get(field).is_none_or(Value::is_null), "{what}: {field} is erased: {doc:?}");
+            }
         }
     });
 }
