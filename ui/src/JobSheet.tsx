@@ -114,6 +114,22 @@ export function Inspection({ ctx }: { ctx: Ctx }) {
 
 const PAYMENT_TONE: Record<string, "amber" | "green" | "red" | "neutral"> = { "Awaiting Payment": "amber", Paid: "green", Failed: "red", Expired: "neutral" };
 
+/** A payment state in the person's language (each word literal, so the catalogs know it). */
+function paymentWord(status: string): string {
+  switch (status) {
+    case "Awaiting Payment":
+      return t("Awaiting Payment");
+    case "Paid":
+      return t("Paid");
+    case "Failed":
+      return t("Failed");
+    case "Expired":
+      return t("Expired");
+    default:
+      return isolate(status);
+  }
+}
+
 /** Payment on site (with Payments): a pay link the customer opens, or cash recorded. Money is never queued without a
  *  connection. Shown where the connector's fields are on the job. */
 export function Payment({ ctx }: { ctx: Ctx }) {
@@ -155,7 +171,7 @@ export function Payment({ ctx }: { ctx: Ctx }) {
   return (
     <section className="fs-sec fs-card-box" id="payment" aria-label={t("Payment")}>
       <h2 className="fs-sec-h">
-        {t("Payment")} {status && <Badge tone={PAYMENT_TONE[status] ?? "neutral"}>{t(status)}</Badge>}
+        {t("Payment")} {status && <Badge tone={PAYMENT_TONE[status] ?? "neutral"}>{paymentWord(status)}</Badge>}
       </h2>
       {refused && <Alert tone="error">{isolate(refused)}</Alert>}
       {link && !paid && (
